@@ -237,6 +237,22 @@ func (l *layer) writeObject(ctx context.Context, bucket, key string, body io.Rea
 		l.cleanupTmp(ctx, st, tmpDir)
 		return domain.ObjectInfo{}, fmt.Errorf("%w: object of %d bytes exceeds the bucket quota of %d bytes", domain.ErrQuotaExceeded, plainSize, cfg.QuotaBytes)
 	}
+	// The id a replica names may be taken: by the same version (a retry,
+	// a no-op), or by another one, which it must not replace.
+	if cur, taken, err := l.takenVersion(ctx, bucket, key, in.versionID); err != nil || taken {
+		l.cleanupTmp(ctx, st, tmpDir)
+		if err != nil {
+			return domain.ObjectInfo{}, fmt.Errorf("%s: write %s/%s: %w", l.name, bucket, key, err)
+		}
+		want := in.replicaETag
+		if want == "" {
+			want = hr.etag()
+		}
+		if !sameReplica(bucket, key, cur, false, in.modTime, plainSize, want) {
+			return domain.ObjectInfo{}, versionTaken(bucket, key, in.versionID)
+		}
+		return objectInfo(bucket, key, cur), nil
+	}
 	// The version and its time are decided at the commit, so that the
 	// latest version is always the last one committed.
 	fi.VersionID, fi.Versioned = l.versionFor(cfg, in.versionID)
@@ -247,7 +263,7 @@ func (l *layer) writeObject(ctx context.Context, bucket, key string, body io.Rea
 	fi.Parts = []storage.PartInfo{{Number: 1, ETag: etag, Size: fi.Size, ActualSize: plainSize, ModTime: fi.ModTime, Index: compIndex}}
 	setRetentionMeta(fi.Metadata, in.retention)
 	setLegalHoldMeta(fi.Metadata, in.legalHold)
-	applyDefaultRetention(fi.Metadata, cfg, fi.ModTime)
+	applyDefaultRetention(fi.Metadata, cfg, fi.ModTime, l.now())
 	setReplicationMeta(fi.Metadata, cfg, key, in.replica)
 	if in.replica {
 		keepReplicaETag(fi.Metadata, in.replicaETag)

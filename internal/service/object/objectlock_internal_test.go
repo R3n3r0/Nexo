@@ -175,18 +175,24 @@ func TestApplyDefaultRetention(t *testing.T) {
 	cfg := BucketConfig{ObjectLock: true, DefaultRetention: domain.DefaultRetention{Mode: domain.RetentionGovernance, Days: 1}}
 
 	meta := map[string]string{}
-	applyDefaultRetention(meta, cfg, mod)
+	applyDefaultRetention(meta, cfg, mod, mod)
 	assert.Equal(t, "GOVERNANCE", meta[metaLockMode])
 	assert.Equal(t, "2026-02-01T08:00:00.000Z", meta[metaLockRetainUntil])
 
 	explicit := map[string]string{metaLockMode: "COMPLIANCE", metaLockRetainUntil: "2030-01-01T00:00:00.000Z"}
-	applyDefaultRetention(explicit, cfg, mod)
+	applyDefaultRetention(explicit, cfg, mod, mod)
 	assert.Equal(t, "COMPLIANCE", explicit[metaLockMode], "the requested retention wins")
 
 	plain := map[string]string{}
-	applyDefaultRetention(plain, BucketConfig{DefaultRetention: cfg.DefaultRetention}, mod)
+	applyDefaultRetention(plain, BucketConfig{DefaultRetention: cfg.DefaultRetention}, mod, mod)
 	assert.Empty(t, plain, "no object lock, no default retention")
 
 	info := objectInfo("b", "k", storage.FileInfo{Metadata: meta})
 	assert.Equal(t, domain.ObjectRetention{Mode: domain.RetentionGovernance, RetainUntil: mod.AddDate(0, 0, 1)}, info.Retention)
+
+	// A back-dated replica: counted from now, never already expired.
+	now := mod.AddDate(0, 0, 10)
+	replica := map[string]string{}
+	applyDefaultRetention(replica, cfg, mod, now)
+	assert.Equal(t, "2026-02-11T08:00:00.000Z", replica[metaLockRetainUntil])
 }

@@ -164,6 +164,8 @@ for reads and writes; usable capacity 75%.
   version id, mod-time, ETag, delete marker), which the remote accepts with `s3:ReplicateObject`/`ReplicateDelete`/
   `ReplicateTags` and stores as `REPLICA` without queueing it again (no ping-pong). The version keeps its id and
   mod-time on both sides, so xl.meta orders concurrent writes the same way everywhere: last writer wins on mod-time.
+  A replica id already taken is never replaced: the same version (kind, mod-time, size, ETag) again is a no-op
+  (a retry), anything else is `409 OperationAborted`; the default retention of a replica counts from its arrival.
   Failures are retried with exponential backoff (1 s to 5 min, 30 attempts) and end as `FAILED`. Targets (endpoint,
   bucket, sealed credentials, ARN `arn:nexo:replication::<id>:<bucket>`) live in the system store; a resync job on
   the leader walks the versions, HEADs the remote and queues what it lacks.

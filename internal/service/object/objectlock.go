@@ -120,10 +120,15 @@ func checkLockRequest(cfg BucketConfig, r domain.ObjectRetention, hold domain.Le
 
 // applyDefaultRetention gives a new version of a bucket with object
 // locking the default retention of the bucket, counted from its
-// modification time, unless the write set a retention.
-func applyDefaultRetention(meta map[string]string, cfg BucketConfig, modTime time.Time) {
+// modification time, unless the write set a retention. A replica keeps
+// the (earlier) time of its source: its retention is counted from now,
+// so that it is never written already expired.
+func applyDefaultRetention(meta map[string]string, cfg BucketConfig, modTime, now time.Time) {
 	if !cfg.ObjectLock || meta[metaLockMode] != "" {
 		return
+	}
+	if modTime.Before(now) {
+		modTime = now
 	}
 	setRetentionMeta(meta, cfg.DefaultRetention.RetentionAt(modTime))
 }

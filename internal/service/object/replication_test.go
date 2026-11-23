@@ -139,3 +139,96 @@ func TestReplicaWrites(t *testing.T) {
 		})
 	}
 }
+
+// TestReplicaVersionTaken (S-BKT-12): a write of the replication naming
+// the id of a version already there is a no-op when it is that version (a
+// retry whose response was lost) and is refused otherwise: a replica
+// request never replaces a version, not even one under COMPLIANCE
+// retention, nor turns it into a delete marker. A back-dated replica gets
+// the default retention of the bucket counted from now.
+//
+// covers: S-BKT-12
+func TestReplicaVersionTaken(t *testing.T) {
+	forEachImpl(t, func(t *testing.T, fx *fixture) {
+		ctx := object.WithReplica(context.Background())
+		lockedBucket(t, fx, "vault", domain.DefaultRetention{Mode: domain.RetentionGovernance, Days: 1})
+		now := fx.clk.Now()
+		locked := put(t, fx.svc, "vault", "k", []byte("locked"), withLock(domain.ObjectRetention{Mode: domain.RetentionCompliance, RetainUntil: now.Add(time.Hour)}, ""))
+		intact := func() {
+			t.Helper()
+			r, err := fx.svc.GetObject(ctx, "vault", "k", object.GetObjectOptions{VersionID: locked.VersionID})
+			require.NoError(t, err)
+			body, _ := io.ReadAll(r)
+			_ = r.Close()
+			assert.Equal(t, "locked", string(body))
+			assert.Equal(t, domain.RetentionCompliance, r.Info.Retention.Mode)
+		}
+
+		// A delete marker naming the locked version.
+		_, err := fx.svc.DeleteObject(ctx, "vault", "k", object.DeleteObjectOptions{MarkerVersionID: locked.VersionID, ModTime: locked.ModTime})
+		require.ErrorIs(t, err, domain.ErrConflict)
+		intact()
+		// A version naming it, in one request or in parts.
+		_, err = fx.svc.PutObject(ctx, object.PutObjectInput{Bucket: "vault", Key: "k", Reader: bytes.NewReader([]byte("forged")), Size: 6,
+			VersionID: locked.VersionID, ModTime: locked.ModTime, Replica: true})
+		require.ErrorIs(t, err, domain.ErrConflict)
+		intact()
+		up, err := fx.svc.NewMultipartUpload(ctx, object.NewMultipartInput{Bucket: "vault", Key: "k", Replica: true, VersionID: locked.VersionID, ModTime: locked.ModTime})
+		require.NoError(t, err)
+		p1 := uploadPart(t, fx.svc, "vault", "k", up.UploadID, 1, []byte("forged"))
+		_, err = fx.svc.CompleteMultipartUpload(ctx, object.CompleteMultipartInput{Bucket: "vault", Key: "k", UploadID: up.UploadID,
+			Parts: []domain.CompletePart{{Number: 1, ETag: p1.ETag}}})
+		require.ErrorIs(t, err, domain.ErrConflict)
+		intact()
+		require.NoError(t, fx.svc.AbortMultipartUpload(ctx, "vault", "k", up.UploadID))
+
+		// Retries of the same replica are no-ops.
+		at := now.AddDate(0, 0, -10)
+		const vid = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a6a"
+		replica := func(data string) (domain.ObjectInfo, error) {
+			return fx.svc.PutObject(ctx, object.PutObjectInput{Bucket: "vault", Key: "r", Reader: bytes.NewReader([]byte(data)), Size: int64(len(data)),
+				VersionID: vid, ModTime: at, Replica: true})
+		}
+		first, err := replica("replica")
+		require.NoError(t, err)
+		assert.True(t, first.Retention.RetainUntil.After(now), "a back-dated replica is not written already expired")
+		again, err := replica("replica")
+		require.NoError(t, err)
+		assert.Equal(t, first.ETag, again.ETag)
+		assert.Equal(t, first.Retention, again.Retention)
+		_, err = replica("changed")
+		require.ErrorIs(t, err, domain.ErrConflict)
+
+		const mpid = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a6b"
+		complete := func() (domain.ObjectInfo, error) {
+			up, err := fx.svc.NewMultipartUpload(ctx, object.NewMultipartInput{Bucket: "vault", Key: "mp", Replica: true, VersionID: mpid, ModTime: at})
+			require.NoError(t, err)
+			p := uploadPart(t, fx.svc, "vault", "mp", up.UploadID, 1, bytes.Repeat([]byte("m"), 32))
+			return fx.svc.CompleteMultipartUpload(ctx, object.CompleteMultipartInput{Bucket: "vault", Key: "mp", UploadID: up.UploadID,
+				Parts: []domain.CompletePart{{Number: 1, ETag: p.ETag}}})
+		}
+		mp, err := complete()
+		require.NoError(t, err)
+		mpAgain, err := complete()
+		require.NoError(t, err)
+		assert.Equal(t, mp.ETag, mpAgain.ETag)
+		uploads, err := fx.svc.ListMultipartUploads(ctx, domain.ListMultipartUploadsInput{Bucket: "vault"})
+		require.NoError(t, err)
+		assert.Empty(t, uploads.Uploads, "the upload of the retry goes")
+
+		const mkid = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a6c"
+		for range 2 {
+			del, err := fx.svc.DeleteObject(ctx, "vault", "r", object.DeleteObjectOptions{MarkerVersionID: mkid, ModTime: at.Add(time.Second)})
+			require.NoError(t, err)
+			assert.Equal(t, mkid, del.DeleteMarkerVersionID)
+		}
+		// A marker never becomes a version, nor a version a marker.
+		_, err = fx.svc.PutObject(ctx, object.PutObjectInput{Bucket: "vault", Key: "r", Reader: bytes.NewReader(nil), Size: 0,
+			VersionID: mkid, ModTime: at.Add(time.Second), Replica: true})
+		require.ErrorIs(t, err, domain.ErrConflict)
+		_, err = fx.svc.DeleteObject(ctx, "vault", "r", object.DeleteObjectOptions{MarkerVersionID: vid, ModTime: at})
+		require.ErrorIs(t, err, domain.ErrConflict)
+		_, err = fx.svc.GetObjectInfo(ctx, "vault", "r", object.GetObjectOptions{VersionID: vid})
+		require.NoError(t, err, "the replica stays a version")
+	})
+}
