@@ -260,6 +260,7 @@ func TestWebsite(t *testing.T) {
 	fx := newEngine(t, map[string]bool{"prod/secret.html": true})
 	fx.put("prod/index.html", "<h1>home</h1>", "text/html")
 	fx.put("prod/docs/index.html", "<h1>docs</h1>", "text/html")
+	fx.put("prod//guide/index.html", "<h1>guide</h1>", "text/html")
 	fx.put("prod/404.html", "<h1>not found</h1>", "text/html")
 	fx.put("prod/assets/app.js", "console.log(1)", "application/javascript")
 	fx.put("prod/secret.html", "secret", "text/html")
@@ -283,6 +284,10 @@ func TestWebsite(t *testing.T) {
 				"Strict-Transport-Security": "max-age=63072000; includeSubDomains", "X-Content-Type-Options": "nosniff", "Server": "Nexo"}},
 		{name: "index of directory", req: webRequest{url: "https://www.example.com/docs/"}, status: 200, body: "<h1>docs</h1>"},
 		{name: "directory without slash", req: webRequest{url: "https://www.example.com/docs?x=1"}, status: 302, location: "/docs/?x=1"},
+		// Never protocol-relative (regression: "//guide/", the host "guide").
+		{name: "directory without slash under a leading slash", req: webRequest{url: "https://www.example.com//guide"}, status: 302,
+			location: "/%2Fguide/"},
+		{name: "directory under a leading slash", req: webRequest{url: "https://www.example.com/%2Fguide/"}, status: 200, body: "<h1>guide</h1>"},
 		{name: "wildcard alias", req: webRequest{url: "https://pr-1.preview.example.com/"}, status: 200, body: "<h1>home</h1>"},
 		{name: "asset behavior cache", req: webRequest{url: "https://www.example.com/assets/app.js"}, status: 200, body: "console.log(1)",
 			headers: map[string]string{"Cache-Control": "public, max-age=31536000, immutable", "Content-Type": "application/javascript"}},
