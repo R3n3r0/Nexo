@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -216,6 +217,71 @@ func TestSessions(t *testing.T) {
 	unlimited := newProtection(t, func(p *domain.MediaProtection) { p.MaxSessions = -1 })
 	for range 3 {
 		require.NoError(t, node1.AuthorizeKey(ctx, claims("lms", "carol"), unlimited, 0, time.Minute))
+	}
+}
+
+// barrierStore holds the first reads of the streams of the viewers until
+// n of them are pending: the streams starting together read the same
+// document.
+type barrierStore struct {
+	sysstore.Store
+	mu      sync.Mutex
+	pending int
+	release chan struct{}
+}
+
+func (b *barrierStore) Get(ctx context.Context, path string) ([]byte, error) {
+	if strings.HasPrefix(path, "media/playback/viewers/") {
+		b.mu.Lock()
+		b.pending--
+		if b.pending == 0 {
+			close(b.release)
+		}
+		wait := b.pending >= 0
+		b.mu.Unlock()
+		if wait {
+			select {
+			case <-b.release:
+			case <-time.After(5 * time.Second):
+			}
+		}
+	}
+	return b.Store.Get(ctx, path)
+}
+
+// TestSessionsConcurrent: streams of a viewer starting together on several
+// nodes are all counted: beyond MaxSessions the oldest is replaced, none
+// is lost.
+//
+// covers: S-OBJ-17
+func TestSessionsConcurrent(t *testing.T) {
+	ctx := context.Background()
+	clk := clock.NewFake(time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC))
+	const streams = 3
+	docs := &barrierStore{Store: newDocs(t), pending: streams, release: make(chan struct{})}
+	p := newProtection(t, func(p *domain.MediaProtection) { p.MaxSessions = streams - 1 })
+	locks := lock.NewLocal(lock.Deps{})
+	var wg sync.WaitGroup
+	for range streams {
+		svc, err := playback.New(playback.Deps{Protections: protections{*p}, Store: docs, Locks: locks, Clock: clk}, playback.WithKey(testKey))
+		require.NoError(t, err)
+		tok, err := svc.Issue(ctx, playback.IssueRequest{Bucket: "lms", Key: "courses/a.mp4", Subject: "alice"})
+		require.NoError(t, err)
+		wg.Go(func() { assert.NoError(t, svc.AuthorizeKey(ctx, &tok.Claims, p, 0, time.Minute)) })
+	}
+	wg.Wait()
+
+	stored, err := docs.List(ctx, "media/playback/viewers")
+	require.NoError(t, err)
+	require.Len(t, stored, 1)
+	for _, raw := range stored {
+		var doc struct {
+			Sessions []json.RawMessage `json:"sessions"`
+			Evicted  []json.RawMessage `json:"evicted"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &doc))
+		assert.Len(t, doc.Sessions, streams-1, "the live streams: %s", raw)
+		assert.Len(t, doc.Evicted, 1, "the stream replaced: %s", raw)
 	}
 }
 

@@ -19,6 +19,7 @@ import (
 
 	"github.com/r3n3r0/nexo/internal/clock"
 	"github.com/r3n3r0/nexo/internal/domain"
+	"github.com/r3n3r0/nexo/internal/service/lock"
 	"github.com/r3n3r0/nexo/internal/service/metrics"
 	"github.com/r3n3r0/nexo/internal/service/sysstore"
 )
@@ -44,6 +45,10 @@ const (
 	docsViewers  = "media/playback/viewers"
 )
 
+// viewerLockTimeout bounds the wait for the lock of the streams of a
+// viewer.
+const viewerLockTimeout = 5 * time.Second
+
 // Protections returns the download protection of the videos of a bucket
 // (the bucket service): a disabled protection when the bucket has none.
 type Protections interface {
@@ -64,6 +69,9 @@ type Deps struct {
 	// Store keeps the revocations and the streams of the viewers, shared
 	// by the nodes (nil: in memory, forgotten on restart).
 	Store sysstore.Store
+	// Locks serializes the changes of the streams of a viewer across the
+	// nodes (nil: on this node only).
+	Locks lock.Locker
 	// Traces stores the trace record of every token of a video marked by
 	// the forensic watermark (required for such videos: a token is not
 	// issued without its record).
@@ -91,6 +99,9 @@ type service struct {
 	viewers map[string]viewerDoc
 	// pace are the periods each stream fetched, on this node.
 	pace map[string]*paceState
+	// streams serializes the changes of the streams of the viewers
+	// without Locks.
+	streams sync.Mutex
 }
 
 var _ Service = (*service)(nil)
@@ -460,18 +471,29 @@ func (s *service) authorizeStream(ctx context.Context, c *Claims, p *domain.Medi
 	if limit == 0 {
 		limit = domain.DefaultMediaSessions
 	}
-	now := s.deps.Clock.Now()
 	id := subjectID(c.Bucket, c.Subject)
 	doc, err := s.viewer(ctx, id)
 	if err != nil {
 		return err
 	}
-	if doc.evicted(c.SessionID) {
-		return fmt.Errorf("%w: a newer stream of this viewer replaced this one (at most %d at a time)", domain.ErrAccessDenied, limit)
+	if known, err := doc.admits(c.SessionID, limit); known {
+		return err
 	}
-	if doc.live(c.SessionID) {
-		return nil
+	// A new stream: the document is read again and written under the lock
+	// of the viewer, so that streams starting together (on any node) do
+	// not drop each other.
+	unlock, err := s.lockViewer(ctx, id)
+	if err != nil {
+		return err
 	}
+	defer unlock()
+	if doc, err = s.viewer(ctx, id); err != nil {
+		return err
+	}
+	if known, err := doc.admits(c.SessionID, limit); known {
+		return err
+	}
+	now := s.deps.Clock.Now()
 	doc.expire(now.Unix())
 	doc.Sessions = append(doc.Sessions, viewerSession{ID: c.SessionID, Start: now.Unix(), ExpiresAt: c.ExpiresAt})
 	for len(doc.Sessions) > limit {
@@ -485,6 +507,31 @@ func (s *service) authorizeStream(ctx context.Context, c *Claims, p *domain.Medi
 		return nil
 	}
 	return s.store(ctx, docsViewers+"/"+id, doc)
+}
+
+// lockViewer takes the lock of the streams of a viewer.
+func (s *service) lockViewer(ctx context.Context, id string) (func(), error) {
+	if s.deps.Locks == nil {
+		s.streams.Lock()
+		return s.streams.Unlock, nil
+	}
+	lc, err := s.deps.Locks.NewNSLock(ctx, domain.SystemBucket, docsViewers+"/"+id).GetLock(ctx, viewerLockTimeout)
+	if err != nil {
+		return nil, fmt.Errorf("playback: lock viewer streams: %w", err)
+	}
+	return func() { lc.Unlock(ctx) }, nil
+}
+
+// admits tells whether the document knows the stream sid: live (nil) or
+// replaced by a newer one (domain.ErrAccessDenied).
+func (d viewerDoc) admits(sid string, limit int) (bool, error) {
+	switch {
+	case d.evicted(sid):
+		return true, fmt.Errorf("%w: a newer stream of this viewer replaced this one (at most %d at a time)", domain.ErrAccessDenied, limit)
+	case d.live(sid):
+		return true, nil
+	}
+	return false, nil
 }
 
 // viewer returns the streams of a viewer: always the stored document,

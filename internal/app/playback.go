@@ -27,7 +27,7 @@ func newPlayback(d composeDeps, docs sysstore.Store, buckets bucket.Service, tra
 			return nil, err
 		}
 	}
-	return playback.New(playback.Deps{Protections: buckets, Store: docs, Traces: traces, Metrics: registry, Clock: d.clock, Logger: logger},
+	return playback.New(playback.Deps{Protections: buckets, Store: docs, Locks: d.f.locks, Traces: traces, Metrics: registry, Clock: d.clock, Logger: logger},
 		playback.WithKey(key))
 }
 
