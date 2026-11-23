@@ -1,5 +1,7 @@
 # The operator: one active replica (leader election), restricted pod
-# security. WATCH_NAMESPACE (comma separated) limits it to some namespaces.
+# security. WATCH_NAMESPACE (comma separated) limits it to some namespaces
+# (then RoleBindings of the ClusterRole in those namespaces and in
+# nexo-operator can replace the ClusterRoleBinding).
 apiVersion: apps/v1
 kind: Deployment
 metadata:

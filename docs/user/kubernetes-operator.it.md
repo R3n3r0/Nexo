@@ -25,7 +25,12 @@ kubectl -n nexo-operator rollout status deploy/nexo-operator
 ```
 
 L'operatore osserva tutti i namespace; `WATCH_NAMESPACE` (separati da virgola) in
-`deploy/operator/manager.yaml` lo limita. L'immagine è `docker.io/paolor/nexo-operator` (`Dockerfile.operator`
+`deploy/operator/manager.yaml` lo limita. Legge solo i Secret indicati da un `NexoCluster` (`get`,
+direttamente dall'API server: nessun Secret viene elencato, osservato o tenuto in cache) e tiene in cache
+solo i pod dei suoi cluster. Con `WATCH_NAMESPACE` impostato, il ClusterRoleBinding di
+`deploy/operator/rbac/role_binding.yaml` può essere sostituito da un RoleBinding del ClusterRole
+`nexo-operator` in ogni namespace osservato e da uno in `nexo-operator` (il lease dell'elezione del leader),
+così l'operatore non ha accesso fuori da essi. L'immagine è `docker.io/paolor/nexo-operator` (`Dockerfile.operator`
 la costruisce dai sorgenti); `make operator-build` costruisce il binario, che funziona anche fuori dal
 cluster con un kubeconfig.
 

@@ -53,6 +53,10 @@ const (
 	caKey = "ca.crt"
 )
 
+// LabelCluster names the cluster of a pod: the cache of the operator holds
+// only the pods that carry it.
+const LabelCluster = labelCluster
+
 func headlessName(c *nexov1.NexoCluster) string { return c.Name + "-hl" }
 func consoleName(c *nexov1.NexoCluster) string  { return c.Name + "-console" }
 func poolName(c *nexov1.NexoCluster, p nexov1.PoolSpec) string {

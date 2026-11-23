@@ -10,11 +10,15 @@ import (
 	"strings"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/selection"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
@@ -55,13 +59,7 @@ func main() {
 		LeaderElection:         leaderElect,
 		LeaderElectionID:       "nexo-operator.nexo.r3n3r0.github.io",
 	}
-	if ns := os.Getenv("WATCH_NAMESPACE"); ns != "" {
-		namespaces := map[string]cache.Config{}
-		for _, n := range strings.Split(ns, ",") {
-			namespaces[strings.TrimSpace(n)] = cache.Config{}
-		}
-		mgrOpts.Cache = cache.Options{DefaultNamespaces: namespaces}
-	}
+	mgrOpts.Cache, mgrOpts.Client = cacheOptions(os.Getenv("WATCH_NAMESPACE"))
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), mgrOpts)
 	if err != nil {
 		setup.Error(err, "unable to create the manager")
@@ -84,4 +82,25 @@ func main() {
 		setup.Error(err, "manager stopped")
 		os.Exit(1)
 	}
+}
+
+// cacheOptions returns the cache of the manager and the use its client makes
+// of it: the namespaces of watchNamespace (comma separated, every one when
+// empty) and, of the pods, only those of the clusters. No Secret is cached:
+// the few the operator reads (credentials, KMS key, TLS) are got from the API
+// server, so it never lists, watches nor keeps in memory the Secrets of the
+// namespaces it watches.
+func cacheOptions(watchNamespace string) (cache.Options, client.Options) {
+	pods, err := labels.NewRequirement(controller.LabelCluster, selection.Exists, nil)
+	utilruntime.Must(err)
+	opts := cache.Options{ByObject: map[client.Object]cache.ByObject{
+		&corev1.Pod{}: {Label: labels.NewSelector().Add(*pods)},
+	}}
+	if watchNamespace != "" {
+		opts.DefaultNamespaces = map[string]cache.Config{}
+		for _, n := range strings.Split(watchNamespace, ",") {
+			opts.DefaultNamespaces[strings.TrimSpace(n)] = cache.Config{}
+		}
+	}
+	return opts, client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}}}}
 }
