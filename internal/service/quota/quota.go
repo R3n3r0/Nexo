@@ -111,6 +111,9 @@ func New(deps Deps, opts ...Option) (Service, error) {
 	return &service{Service: deps.Objects, deps: deps, opts: o, buckets: map[string]*bucketState{}}, nil
 }
 
+// used returns the bytes the bucket holds, the writes in progress apart.
+func (u Usage) used() uint64 { return u.Base + u.Uploads + u.Recent }
+
 // errExceeded is the refusal of a write.
 func errExceeded(bucket string, usage, size, quota uint64) error {
 	return domain.NewS3Error(domain.ErrQuotaExceeded, "XNexoQuotaExceeded",

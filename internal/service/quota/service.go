@@ -88,6 +88,3 @@ type Usage struct {
 	Recent   uint64 `json:"recent"`
 	Reserved uint64 `json:"reserved"`
 }
-
-// used returns the bytes the bucket holds, the writes in progress apart.
-func (u Usage) used() uint64 { return u.Base + u.Uploads + u.Recent }
