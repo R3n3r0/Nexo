@@ -265,8 +265,9 @@ func TestVideoValidation(t *testing.T) {
 }
 
 // TestProtectedVideoOriginal: the original of a protected video is never
-// served by a distribution, its playlist is refused there (no keys are
-// served to a distribution yet), the other objects are.
+// served by a distribution, nor are its playlists and segments (no keys
+// are served to a distribution yet, nor marked streams), the other
+// objects are.
 //
 // covers: S-OBJ-17
 func TestProtectedVideoOriginal(t *testing.T) {
@@ -285,13 +286,8 @@ func TestProtectedVideoOriginal(t *testing.T) {
 	resp, body = fx.do(t, d, webRequest{url: "https://tv.example.com/videos/notes.txt"})
 	assert.Equal(t, http.StatusOK, resp.Status, body)
 
-	m.EXPECT().MediaPlaylist(tmock.Anything, media.Source{Bucket: bucket, Key: "videos/intro.mp4", Revision: "e1"}, tmock.Anything).
-		RunAndReturn(func(_ context.Context, _ media.Source, l media.Links) ([]byte, error) {
-			if l.Key("e1", 0) == "" {
-				return nil, fmt.Errorf("%w: protected video", domain.ErrAccessDenied)
-			}
-			return []byte("#EXTM3U\n"), nil
-		})
-	resp, body = fx.do(t, d, webRequest{url: "https://tv.example.com/videos/intro.mp4/media.m3u8?rev=e1"})
-	assert.Equal(t, http.StatusForbidden, resp.Status, body)
+	for _, file := range []string{"master.m3u8", "media.m3u8?rev=e1", "init.mp4?rev=e1", "segment.m4s?rev=e1&n=0", "media.m3u8?rev=e1&r=360p"} {
+		resp, body = fx.do(t, d, webRequest{url: "https://tv.example.com/videos/intro.mp4/" + file})
+		assert.Equal(t, http.StatusForbidden, resp.Status, "%s: %s", file, body)
+	}
 }

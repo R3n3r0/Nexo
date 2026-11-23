@@ -43,7 +43,7 @@ nexoctl media protection get local/lms
 | Pace | `--pace` | 2 | keys at most this many times faster than playback (after a burst of 3 key periods) |
 | Watermark | `--watermark` | on | the Nexo player draws the viewer |
 | Allowed origins | `--origin` | any | web origins allowed to fetch the keys (`https://learn.example.com`) |
-| Share links | `--share-links` | off | stream share links (presigned) also play protected videos |
+| Share links | `--share-links` | off | stream share links (presigned) also play protected videos (not with the forensic mark nor in advanced mode) |
 | Playback | `--mode` | `standard` | `standard`: any HLS player; `advanced`: the Nexo player only |
 | Older devices | `--legacy-devices` | `refuse` | advanced mode: `standard` lets the browsers without Media Source Extensions (older iPhones) play the standard way |
 | Forensic mark | `--forensic` | off | invisible watermark naming the token of a leaked copy (needs the media worker) |
@@ -169,8 +169,10 @@ A short clip (few segments) agrees with several tokens: the longer the copy, the
 - Revocations and the streams of the viewers are kept in the system documents, shared by the nodes; the pace is
   measured on each node.
 - The owners keep watching their protected videos in the console (its session gets the keys).
-- Distributions refuse the original of a protected video and its playlists: protected videos play on the S3
-  listener, with a token.
+- Distributions refuse the original of a protected video, its playlists and its segments: protected videos play on
+  the S3 listener, with a token.
+- With the forensic mark or in advanced mode, the segments and the keys go only to a token (or to a request signed in
+  its headers, an owner previewing): not to an anonymous reader nor to a share link, whose stream would carry no mark.
 - `nexo_media_keys_total{result="ok|sessions|pace"}` counts the keys served and refused.
 - The design, the protocol of the sessions and the forensic watermark are described in the
   [proposal](https://github.com/R3n3r0/Nexo/blob/main/docs/proposals/video-protection.md) (§10, §11).

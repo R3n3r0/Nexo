@@ -91,6 +91,7 @@ func TestMediaRoutesAnonymous(t *testing.T) {
 	assert.Equal(t, "application/vnd.apple.mpegurl", rec.Header().Get("Content-Type"))
 	assert.Equal(t, "media.m3u8?key=a+b.mp4&rev=e1\nsegment.m4s?key=a+b.mp4&n=2&rev=e1", rec.Body.String(), "unsigned URIs")
 
+	f.media.EXPECT().Protection(mock.Anything, media.Source{Bucket: "films", Key: "a b.mp4", Revision: "e1"}).Return(nil, nil)
 	f.media.EXPECT().Segment(mock.Anything, media.Source{Bucket: "films", Key: "a b.mp4", Revision: "e1"}, 2).Return([]byte("seg"), nil)
 	rec = f.serve(s3.MediaPrefix+"films/segment.m4s?key=a+b.mp4&rev=e1&n=2", domain.Anonymous())
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
@@ -341,6 +342,50 @@ func TestMediaRoutesKey(t *testing.T) {
 	clearSrc := media.Source{Bucket: "films", Key: "b.mp4", Revision: "e1"}
 	f.media.EXPECT().Protection(mock.Anything, clearSrc).Return(nil, nil)
 	assert.Equal(t, http.StatusNotFound, f.serve(s3.MediaPrefix+"films/key?key=b.mp4&rev=e1&i=0", alice).Code, "not protected")
+}
+
+// TestMediaRoutesTokenOnly: a video marked by the forensic watermark, or
+// playing only in the player of Nexo, streams its segments and its keys
+// to no request without a token but one signed in its headers (an owner):
+// neither to an anonymous reader nor to a share link, even when the
+// protection lets the share links play; the standard protection still
+// serves the share links.
+//
+// covers: S-OBJ-19
+func TestMediaRoutesTokenOnly(t *testing.T) {
+	share := &domain.Identity{AccessKey: "share-abc", Parent: "alice", AuthType: domain.AuthTypeQuery}
+	alice := &domain.Identity{AccessKey: "alice", AuthType: domain.AuthTypeHeader}
+	presigned := "&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Date=20261018T115000Z&X-Amz-Expires=3600&X-Amz-Signature=x"
+	for name, tc := range map[string]struct {
+		prot      domain.MediaProtection
+		tokenOnly bool
+	}{
+		"forensic": {domain.MediaProtection{Enabled: true, ShareLinks: true, Forensic: true}, true},
+		"advanced": {domain.MediaProtection{Enabled: true, ShareLinks: true, Mode: domain.MediaPlaybackAdvanced}, true},
+		"standard": {domain.MediaProtection{Enabled: true, ShareLinks: true}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newMediaFixture(t)
+			f.policy.EXPECT().Evaluate(mock.Anything, mock.Anything).Return(policy.Decision{Allowed: true}, nil)
+			f.creds.EXPECT().LookupCredentials(mock.Anything, "share-abc").Return(domain.Credentials{AccessKey: "share-abc", SecretKey: "s"}, *share, nil).Maybe()
+			src := media.Source{Bucket: "films", Key: "a.mp4", Revision: "e1"}
+			f.media.EXPECT().Protection(mock.Anything, src).Return(&tc.prot, nil)
+			f.media.EXPECT().Segment(mock.Anything, src, 0).Return([]byte("seg"), nil).Maybe()
+			f.media.EXPECT().Key(mock.Anything, src, 0).Return([]byte("0123456789abcdef"), nil).Maybe()
+			segment := s3.MediaPrefix + "films/segment.m4s?key=a.mp4&rev=e1&n=0"
+			key := s3.MediaPrefix + "films/key?key=a.mp4&rev=e1&i=0"
+
+			assert.Equal(t, http.StatusOK, f.serve(segment, alice).Code, "an owner")
+			assert.Equal(t, http.StatusOK, f.serve(key, alice).Code, "an owner")
+			want := http.StatusOK
+			if tc.tokenOnly {
+				want = http.StatusForbidden
+			}
+			assert.Equal(t, want, f.serve(segment, domain.Anonymous()).Code, "anonymous segment")
+			assert.Equal(t, want, f.serve(segment+presigned, share).Code, "share link segment")
+			assert.Equal(t, want, f.serve(key+presigned, share).Code, "share link key")
+		})
+	}
 }
 
 // TestMediaRoutesSDK: the modules of the JavaScript SDK are served to any

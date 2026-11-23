@@ -46,7 +46,7 @@ nexoctl media protection get local/lms
 | Ritmo | `--pace` | 2 | chiavi al massimo tante volte più veloci della riproduzione (dopo 3 periodi iniziali) |
 | Filigrana | `--watermark` | sì | il player di Nexo disegna lo spettatore |
 | Origini ammesse | `--origin` | tutte | origini web ammesse a chiedere le chiavi (`https://learn.example.com`) |
-| Link di condivisione | `--share-links` | no | i link di streaming (presigned) riproducono anche i video protetti |
+| Link di condivisione | `--share-links` | no | i link di streaming (presigned) riproducono anche i video protetti (non con la filigrana forense né in modalità avanzata) |
 | Riproduzione | `--mode` | `standard` | `standard`: qualsiasi player HLS; `advanced`: solo il player di Nexo |
 | Dispositivi datati | `--legacy-devices` | `refuse` | modalità avanzata: `standard` fa riprodurre in modo standard i browser senza Media Source Extensions (iPhone datati) |
 | Filigrana forense | `--forensic` | no | filigrana invisibile che indica il token di una copia diffusa (richiede il media worker) |
@@ -165,8 +165,11 @@ API `POST /api/v1/buckets/{bucket}/objects/playback-trace`). Una clip che inizia
 - Revoche e flussi degli spettatori stanno nei documenti di sistema condivisi dai nodi; il ritmo è misurato su
   ciascun nodo.
 - I proprietari continuano a vedere i loro video protetti nella console.
-- Le distribuzioni rifiutano l'originale e le playlist dei video protetti: i video protetti si riproducono sulla
-  porta S3, con un token.
+- Le distribuzioni rifiutano l'originale, le playlist e i segmenti dei video protetti: i video protetti si
+  riproducono sulla porta S3, con un token.
+- Con la filigrana forense o in modalità avanzata segmenti e chiavi vanno solo a un token (o a una richiesta firmata
+  negli header, un proprietario in anteprima): non a un lettore anonimo né a un link di condivisione, il cui flusso
+  non porterebbe alcun segno.
 - `nexo_media_keys_total{result="ok|sessions|pace"}` conta le chiavi servite e rifiutate.
 - Il progetto, il protocollo delle sessioni e la filigrana forense sono descritti nella
   [proposta](https://github.com/R3n3r0/Nexo/blob/main/docs/proposals/video-protection.md) (§10, §11).

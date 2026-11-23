@@ -7220,7 +7220,7 @@ components:
           type: array
           description: Web origins allowed to embed the player and fetch the keys (empty allows any).
           items: { type: string }
-        shareLinks: { type: boolean, description: Stream share links play the protected videos (without watermark nor limits). }
+        shareLinks: { type: boolean, description: "Stream share links play the protected videos (without watermark nor limits), in the standard mode without the forensic watermark." }
         mode:
           type: string
           enum: [standard, advanced]

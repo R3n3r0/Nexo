@@ -50,7 +50,7 @@ Per bucket, `PUT /api/v1/buckets/{bucket}/media/protection` (`admin:SetBucketMed
 | `paceFactor` | 2 | Keys are served at most this many times faster than the video plays (plus a burst) |
 | `watermark` | true | The Nexo player draws the viewer's watermark |
 | `allowedOrigins` | [] | Web origins allowed to embed the player and fetch the keys (empty: any) |
-| `shareLinks` | false | Stream share links (managed shares) play protected videos too (without watermark nor limits) |
+| `shareLinks` | false | Stream share links (managed shares) play protected videos too (without watermark nor limits; not with `forensic` nor in the `advanced` mode) |
 | `mode` | `standard` | `standard`: any HLS player (§5); `advanced`: the Nexo player only, keys exchanged per session (§10) |
 | `legacyDevices` | `refuse` | Advanced mode: `standard` lets the browsers without Media Source Extensions (Safari on older iPhones) play the standard way |
 | `forensic` | false | Forensic watermark: an invisible mark in the picture names the token of a leaked copy (§11) |
@@ -105,7 +105,7 @@ token and every segment key at once.
 
 1. the token is valid for that object, not expired nor revoked; or the request is a console session or signed
    (not presigned) request of an identity allowed `s3:GetObject` (owners previewing their videos); or a stream
-   share link when `shareLinks` is on;
+   share link when `shareLinks` is on, in the standard mode without `forensic`;
 2. the `Origin` (when present) is one of `allowedOrigins`;
 3. the token's session is one of the subject's `maxSessions` streams for the bucket: a new stream beyond the limit
    replaces the oldest one, which gets no key afterwards (a reload of the page plays at once; an account used by two
@@ -115,7 +115,9 @@ token and every segment key at once.
 
 The streams of the viewers and the revocations live in the system store (shared by the nodes, cached for 10 s); the
 pace is measured on each node. The checks are counted in `nexo_media_keys_total{result}`. The distributions refuse
-the protected videos (their original and their playlists).
+the protected videos (their original, their playlists and their segments). With `forensic` or in the `advanced` mode,
+the segment route too answers only a token, a ticket or a request signed in its headers: an anonymous reader or a share
+link would get segments carrying no mark, which the keys of a token decrypt.
 
 ## 8. Original download
 

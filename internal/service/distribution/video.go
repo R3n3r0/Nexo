@@ -245,6 +245,18 @@ func (w *website) serveVideo(ctx context.Context, c *compiledDistribution, req W
 	if file.pinned && src.Revision == "" {
 		return w.plain(http.StatusBadRequest, "rev is required", OutcomeError), true
 	}
+	if name == VideoMaster || file.pinned {
+		// A protected video plays on the S3 listener, with a playback
+		// token: no playlist nor segment here, whose stream would carry
+		// neither the limits of the token nor its forensic mark.
+		prot, err := w.deps.Media.Protection(ctx, media.Source{Bucket: bucket, Key: video})
+		if err != nil {
+			return w.videoError(ctx, c, req, video, err), true
+		}
+		if prot != nil {
+			return w.videoError(ctx, c, req, video, fmt.Errorf("%w: %s is a protected video", domain.ErrAccessDenied, video)), true
+		}
+	}
 	links := videoLinks{rendition: src.Rendition, signing: signingParams(req.RawQuery)}
 	body, contentType, err := file.build(ctx, w.deps.Media, src, links, q)
 	if err != nil {

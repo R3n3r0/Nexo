@@ -155,6 +155,9 @@ func (h *mediaRoutes) Register(r chi.Router) {
 		if err != nil || n < 0 {
 			return nil, "", fmt.Errorf("%w: n must be a non-negative integer", domain.ErrInvalidArgument)
 		}
+		if err := h.authorizeUnmarked(r, src); err != nil {
+			return nil, "", err
+		}
 		b, err := h.deps.Media.Segment(r.Context(), src, n)
 		return b, contentTypeSegment, err
 	}))
@@ -477,7 +480,40 @@ func (h *mediaRoutes) key(w http.ResponseWriter, r *http.Request) {
 		h.deps.Enc.WriteS3Error(w, r, fmt.Errorf("%w: the share links of this bucket do not play protected videos", domain.ErrAccessDenied))
 		return
 	}
+	if err := tokenOnly(r, prot); err != nil {
+		h.deps.Enc.WriteS3Error(w, r, err)
+		return
+	}
 	h.writeKey(w, r, src, period)
+}
+
+// authorizeUnmarked authorizes a segment of a video requested without a
+// ticket nor a token (src.Viewer empty): tokenOnly when it is protected.
+func (h *mediaRoutes) authorizeUnmarked(r *http.Request, src media.Source) error {
+	if src.Viewer != "" {
+		return nil
+	}
+	prot, err := h.deps.Media.Protection(r.Context(), src)
+	if err != nil {
+		return err
+	}
+	return tokenOnly(r, prot)
+}
+
+// tokenOnly refuses a request without a ticket nor a token for a video
+// marked by the forensic watermark (its segments would carry no code, and
+// the keys a token gets would decrypt them) or playing only in the player
+// of Nexo: only a request signed in its headers (an owner previewing the
+// video) plays it without one, not a share link nor an anonymous reader.
+func tokenOnly(r *http.Request, prot *domain.MediaProtection) error {
+	if prot == nil || (!prot.Forensic && !prot.Advanced()) {
+		return nil
+	}
+	id, ok := middleware.IdentityFromContext(r.Context())
+	if !ok || id.IsAnonymous || auth.IsPresigned(r.URL.Query()) {
+		return fmt.Errorf("%w: this video plays with a playback token", domain.ErrAccessDenied)
+	}
+	return nil
 }
 
 // authorizeKey applies the limits of the protection to the stream of a

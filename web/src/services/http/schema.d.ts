@@ -5897,7 +5897,7 @@ export interface components {
             watermark: boolean;
             /** @description Web origins allowed to embed the player and fetch the keys (empty allows any). */
             allowedOrigins: string[];
-            /** @description Stream share links play the protected videos (without watermark nor limits). */
+            /** @description Stream share links play the protected videos (without watermark nor limits), in the standard mode without the forensic watermark. */
             shareLinks: boolean;
             /**
              * @description standard: any HLS player (HLS AES-128). advanced: only the Nexo player, with session keys negotiated with ECDH over a WebSocket and segments encrypted for each session.

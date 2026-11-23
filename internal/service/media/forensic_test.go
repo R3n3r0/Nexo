@@ -128,7 +128,8 @@ func (f *forensicFixture) bitsOf(t *testing.T, viewer string) string {
 // TestForensicSegments: every segment of a stream comes from the variant
 // the code of its token selects (with the keys of the A variant): two
 // tokens get two sequences; the source and the renditions without both
-// variants never play for a token; the owner plays them all.
+// variants never play for a token, nor do their keys go to it; the owner
+// plays them all.
 //
 // covers: S-OBJ-19
 func TestForensicSegments(t *testing.T) {
@@ -154,6 +155,8 @@ func TestForensicSegments(t *testing.T) {
 	require.ErrorIs(t, err, domain.ErrServiceUnavailable, "the source is not marked")
 	_, err = f.protected.Segment(ctx, viewer, 0)
 	require.ErrorIs(t, err, domain.ErrServiceUnavailable)
+	_, err = f.protected.Key(ctx, viewer, 0)
+	require.ErrorIs(t, err, domain.ErrServiceUnavailable, "no key of the source: its segments are unmarked")
 
 	owner, err := f.protected.MasterPlaylist(ctx, f.src, links{})
 	require.NoError(t, err)
@@ -162,6 +165,9 @@ func TestForensicSegments(t *testing.T) {
 	unmarked := newForensicFixture(t, false)
 	_, err = unmarked.protected.MasterPlaylist(ctx, viewer, links{})
 	require.ErrorIs(t, err, domain.ErrServiceUnavailable, "not ready: never unmarked")
+	viewer.Rendition = "360p"
+	_, err = unmarked.protected.Key(ctx, viewer, 0)
+	require.ErrorIs(t, err, domain.ErrServiceUnavailable, "no key of an unmarked rendition")
 }
 
 // TestForensicTrace: the trace record of a token is stored encrypted and
