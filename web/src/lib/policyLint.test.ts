@@ -112,10 +112,8 @@ describe('lintPolicy', () => {
       Resource: 'arn:aws:s3:::photos',
     };
     const [error] = lintPolicy(doc(statement), bucket);
-    expect(error).toMatchObject({
-      element: 'Action',
-      message: expect.stringContaining('admin actions'),
-    });
+    expect(error?.element).toBe('Action');
+    expect(error?.message).toContain('admin actions');
     expect(lintPolicy(doc({ ...statement, Action: 's3:*' }), bucket)).toEqual([]);
     expect(lintPolicy(doc({ Effect: 'Allow', Action: '*', Resource: '*' }))).toEqual([]);
   });

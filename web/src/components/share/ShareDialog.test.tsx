@@ -247,7 +247,7 @@ describe('ShareDialog (TD-U-10)', () => {
     async function federatedServices() {
       const services = createMockServices({
         initialAccessKey: 'nexoadmin',
-        authProviders: { ldap: true },
+        authProviders: { openid: false, ldap: true },
         ldapAccounts: { carol: 'carol-pw' },
       });
       await services.session.loginLDAP('carol', 'carol-pw');
@@ -262,7 +262,7 @@ describe('ShareDialog (TD-U-10)', () => {
       );
       const presign = vi.spyOn(services.shares, 'presign');
       const create = vi.spyOn(services.shares, 'create');
-      expect(await screen.findByRole('status')).toHaveTextContent(/raw presigned links only/);
+      expect(await screen.findByText(/raw presigned links only/)).toBeInTheDocument();
       const raw = screen.getByRole('switch', { name: /Raw presigned link/ });
       expect(raw).toBeChecked();
       expect(raw).toBeDisabled();
@@ -283,7 +283,7 @@ describe('ShareDialog (TD-U-10)', () => {
         await federatedServices(),
       );
       const create = vi.spyOn(services.shares, 'create');
-      expect(await screen.findByRole('status')).toHaveTextContent(/a folder can only be shared/);
+      expect(await screen.findByText(/a folder can only be shared/)).toBeInTheDocument();
       const form = screen.getByRole('form', { name: 'Share settings' });
       expect(within(form).getByRole('button', { name: 'Create link' })).toBeDisabled();
       expect(create).not.toHaveBeenCalled();

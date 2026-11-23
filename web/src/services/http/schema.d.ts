@@ -656,6 +656,8 @@ export interface paths {
         /**
          * Apply an anonymous access preset to a prefix
          * @description private removes the rule of the prefix; the other statements of the bucket policy are kept.
+         *     A public result while the block public access is on in the reject mode answers 403
+         *     `public_access_blocked`.
          */
         put: operations["setBucketAccess"];
         post?: never;
