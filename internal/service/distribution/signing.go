@@ -110,9 +110,17 @@ func safeDecode(s string, limit int) ([]byte, error) {
 }
 
 // resourceURL returns the URL a policy names for a request: scheme, host
-// (lowercase), escaped path and the query without the signature
-// parameters, in their order.
+// (lowercase, without the default port of the scheme: browsers send
+// "cdn.example.com" for "https://cdn.example.com:443/"), escaped path and
+// the query without the signature parameters, in their order.
 func resourceURL(scheme, host, escapedPath, rawQuery string) string {
+	scheme, host = strings.ToLower(scheme), strings.ToLower(host)
+	switch scheme {
+	case "http":
+		host = strings.TrimSuffix(host, ":80")
+	case "https":
+		host = strings.TrimSuffix(host, ":443")
+	}
 	var kept []string
 	for _, part := range strings.Split(rawQuery, "&") {
 		if part == "" {
@@ -127,7 +135,7 @@ func resourceURL(scheme, host, escapedPath, rawQuery string) string {
 	if escapedPath == "" {
 		escapedPath = "/"
 	}
-	out := strings.ToLower(scheme) + "://" + strings.ToLower(host) + escapedPath
+	out := scheme + "://" + host + escapedPath
 	if len(kept) > 0 {
 		out += "?" + strings.Join(kept, "&")
 	}

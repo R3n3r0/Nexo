@@ -225,6 +225,8 @@ nexoctl dist sign-url local website /downloads/v1.zip --expire 1h --ip 203.0.113
 nexoctl dist sign-url local website /premium/ --expire 12h --cookie --resource 'https://www.example.com/premium/*'
 ```
 
+The host of the signed URL is compared without the default port of its scheme: a URL signed as
+`https://www.example.com:443/…` is valid for `Host: www.example.com`, and the other way round.
 The signature is verified before the cache and is not part of the cache key. Several keys in the same key
 group allow rotating them without interruptions. Server-side signing is also available with
 `POST /api/v1/distributions/{id}/sign` (permission `admin:SignDistributionURL`) and from the console.

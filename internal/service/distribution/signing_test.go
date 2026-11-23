@@ -96,6 +96,33 @@ func TestSignedURLs(t *testing.T) {
 		}()},
 		{name: "path changed", wantErr: domain.ErrAccessDenied, req: signedRequest(t, "rilasci", strings.Replace(canned, "v1.zip", "v2.zip", 1), "")},
 		{name: "host changed", wantErr: domain.ErrAccessDenied, req: signedRequest(t, "rilasci", strings.Replace(canned, "www.example.com", "evil.example.com", 1), "")},
+		// The default port of the scheme names the same host (regression:
+		// a URL signed with :443 was refused for the Host browsers send).
+		{name: "signed with the default port", req: func() distribution.SignedRequest {
+			r := signedRequest(t, "rilasci", sign("ed25519", distribution.SignInput{URL: "https://www.example.com:443/downloads/v1.zip"}), "")
+			r.Host = "www.example.com"
+			return r
+		}()},
+		{name: "request with the default port", req: func() distribution.SignedRequest {
+			r := signedRequest(t, "rilasci", canned, "")
+			r.Host = "www.example.com:443"
+			return r
+		}()},
+		{name: "http default port", req: func() distribution.SignedRequest {
+			r := signedRequest(t, "rilasci", sign("ed25519", distribution.SignInput{URL: "http://www.example.com/downloads/v1.zip"}), "")
+			r.Host = "www.example.com:80"
+			return r
+		}()},
+		{name: "another port", wantErr: domain.ErrAccessDenied, req: func() distribution.SignedRequest {
+			r := signedRequest(t, "rilasci", canned, "")
+			r.Host = "www.example.com:8443"
+			return r
+		}()},
+		{name: "port of the other scheme", wantErr: domain.ErrAccessDenied, req: func() distribution.SignedRequest {
+			r := signedRequest(t, "rilasci", canned, "")
+			r.Host = "www.example.com:80"
+			return r
+		}()},
 		{name: "signature altered", wantErr: distribution.ErrBadSignature, req: func() distribution.SignedRequest {
 			u, _ := url.Parse(canned)
 			q := u.Query()

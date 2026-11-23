@@ -224,6 +224,8 @@ nexoctl dist sign-url local sito-web /downloads/v1.zip --expire 1h --ip 203.0.11
 nexoctl dist sign-url local sito-web /premium/ --expire 12h --cookie --resource 'https://www.example.com/premium/*'
 ```
 
+L'host dell'URL firmato è confrontato senza la porta predefinita del suo schema: un URL firmato come
+`https://www.example.com:443/…` è valido per `Host: www.example.com`, e viceversa.
 La firma è verificata prima della cache e non entra nella chiave di cache. Più chiavi nello stesso key group
 permettono di ruotarle senza interruzioni. La firma lato server è disponibile anche con
 `POST /api/v1/distributions/{id}/sign` (permesso `admin:SignDistributionURL`) e dalla console.
