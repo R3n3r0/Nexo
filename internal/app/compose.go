@@ -371,9 +371,9 @@ func compose(ctx context.Context, d composeDeps) (*services, error) {
 		return nil, fmt.Errorf("access rules: %w", err)
 	}
 	policies := policy.New(policy.Deps{
-		Store:       stores.policies,
-		Attachments: identities,
-		Buckets:     bucketPolicies{store: stores.buckets},
+		Store:        stores.policies,
+		Attachments:  identities,
+		Buckets:      bucketPolicies{store: stores.buckets},
 		AccessRules:  access.eval,
 		PublicAccess: access.public,
 		Clock:        d.clock,
