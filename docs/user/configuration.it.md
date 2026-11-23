@@ -24,6 +24,12 @@ sulla riga di comando.
 | `NEXO_ENDPOINTS` | argomenti di `nexo server` | — | Dischi e nodi, separati da spazi (gli argomenti sulla riga di comando vincono). Vedi [Modalità](deployment-modes.md) |
 | `NEXO_CONFIG_FILE` | `--config` | — | File JSON di configurazione (precedenza più bassa) |
 
+I segreti (`NEXO_ROOT_USER`, `NEXO_ROOT_PASSWORD`, `NEXO_KMS_SECRET_KEY*`, `NEXO_SECRET_*`) si leggono dalla
+variabile o, con il suffisso `_FILE`, da un file. Il contenuto di un file viene ripulito degli spazi iniziali
+e finali (il newline finale di un editor, di `echo` o di un Secret Kubernetes); la variabile no, e una
+variabile che inizia o finisce con spazi bianchi ferma invece il server con un errore: spostato in un file, lo
+stesso valore darebbe un altro segreto, e un'altra password root chiude fuori i nodi dai loro dati.
+
 ### Rete e URL pubblici
 
 | Variabile | Flag | Default | Descrizione |

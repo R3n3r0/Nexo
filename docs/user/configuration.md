@@ -23,6 +23,12 @@ the variables, and repeated or comma-separated flags on the command line.
 | `NEXO_ENDPOINTS` | arguments of `nexo server` | — | Drives and nodes, separated by spaces (the command-line arguments win). See [Deployment modes](deployment-modes.md) |
 | `NEXO_CONFIG_FILE` | `--config` | — | JSON configuration file (lowest precedence) |
 
+Secrets (`NEXO_ROOT_USER`, `NEXO_ROOT_PASSWORD`, `NEXO_KMS_SECRET_KEY*`, `NEXO_SECRET_*`) are read from the
+variable or, with the `_FILE` suffix, from a file. The content of a file is trimmed (the final newline of an
+editor, of `echo` or of a Kubernetes Secret); the variable is not, and a variable that starts or ends with
+whitespace stops the server with an error instead: moved to a file, the same value would give another secret,
+and another root password locks the nodes out of their data.
+
 ### Network and public URLs
 
 | Variable | Flag | Default | Description |

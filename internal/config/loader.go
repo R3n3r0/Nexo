@@ -298,6 +298,14 @@ func (l *loader) applyEnv(cfg *Static) error {
 
 // secret reads KEY or, when set, the file named by KEY_FILE (trimmed).
 // KEY_FILE wins over KEY so that Docker secrets override a stale value.
+//
+// The content of a file is trimmed (the newline of an editor, of echo or of
+// a Kubernetes Secret), the value of KEY is not; a value of KEY that starts
+// or ends with whitespace is refused instead of trimmed. Moved to a file the
+// same value would give another secret, and a root password that changes
+// locks the nodes out of their data (wrong key): refusing it keeps the
+// secret of every deployment that starts the same in both forms, and never
+// changes the one of an existing deployment behind its back.
 func (l *loader) secret(key, current string) (string, error) {
 	value := current
 	if v, ok := l.env(key); ok {
@@ -308,7 +316,10 @@ func (l *loader) secret(key, current string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("read %s from %s: %w", key, path, err)
 		}
-		value = strings.TrimSpace(string(data))
+		return strings.TrimSpace(string(data)), nil
+	}
+	if v, ok := l.env(key); ok && v != strings.TrimSpace(v) {
+		return "", fmt.Errorf("%s starts or ends with whitespace, which %s%s would trim: remove it from the variable", key, key, FileSuffix)
 	}
 	return value, nil
 }
