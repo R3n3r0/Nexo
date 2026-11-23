@@ -70,7 +70,7 @@ administrator (it bypasses policies by design). Reverse proxies in front of Nexo
 | T | Altered frames | TLS; CRC32 per frame (`rpc/frame.go`) | Without TLS the data between nodes is in plain text and modifiable (the CRC is not a MAC) |
 | R | — | Logs of failed calls | — |
 | I | Reading data between nodes | TLS between nodes (keystore of `--certs-dir`, CA in `CAs/`) | The *client* CA pool (peer verification) is hot reloaded, the *server* pool used by the RPC clients is read at startup: a new peer CA requires a restart (docs/07 §7.3) |
-| D | Flood of failed authentications | Per-address failure limiter with a bounded table (`rpc/limiter.go`); message size limits | The limiter is per process, fail-open beyond the table |
+| D | Flood of failed authentications | Failure limiter per address (IPv6 per /64) and global, with a bounded table that fails closed (`rpc/limiter.go`); message size limits | The limiter is per process; a flood of failures can delay the first call of a node that has not authenticated in the last 10 minutes |
 | E | Execution of unexpected operations | Only registered routes (`rpc/routes.go`, `storage_routes.go`), typed msgpack arguments | — |
 
 ## 5. Distributions and websites (`internal/service/distribution`, `internal/transport/http/dist`, `internal/service/certs`)

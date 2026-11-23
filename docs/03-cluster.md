@@ -72,9 +72,12 @@ for reads and writes; usable capacity 75%.
   deployment ID (`bootstrap/config`) and sign valid tokens.
 - Rejections: every rejection (token, deployment, version, client certificate) is logged at Warn level with
   remote address and path (never the token), at most once per address and reason per minute, and counted in
-  `nexo_rpc_auth_refused_total{reason}`; an address that accumulates 20 authentication failures is
-  rejected without verification (429) until its credit refills (one every 3 s): the server is not a fast
-  oracle for the root password.
+  `nexo_rpc_auth_refused_total{reason}`; an address (an IPv6 /64 counts as one address) that accumulates 20
+  authentication failures is rejected without verification (429) until its credit refills (one every 3 s).
+  The failures of all the addresses together share a credit ten times larger (200, one every 0.3 s): once it is
+  spent only the addresses that authenticated in the last 10 minutes are verified. When the table of addresses
+  is full, the addresses without room share one credit: the limiter fails closed. The server is not a fast
+  oracle for the root password, even from rotating addresses.
 - Transport: HTTP/2 only. With `http` endpoints the traffic and the tokens are in clear text (warning at startup): the
   token binding limits passive eavesdropping, not an active attacker, so TLS is required on
   untrusted networks. With `--tls-internode-verify` (`NEXO_TLS_INTERNODE_VERIFY`, `https` endpoints) TLS is
