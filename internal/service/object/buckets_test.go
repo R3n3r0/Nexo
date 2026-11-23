@@ -150,3 +150,41 @@ func TestDataUsage(t *testing.T) {
 		assert.ErrorIs(t, err, domain.ErrBucketNotFound)
 	})
 }
+
+// DataUsage counts the parts of the uploads in progress apart, until the
+// upload is completed (they become the object) or aborted.
+//
+// covers: S-BKT-09
+func TestDataUsageUploads(t *testing.T) {
+	forEachImpl(t, func(t *testing.T, fx *fixture) {
+		ctx := context.Background()
+		svc := fx.svc
+		require.NoError(t, svc.MakeBucket(ctx, "mpu", object.MakeBucketOptions{}))
+		usage := func() domain.BucketInfo {
+			t.Helper()
+			infos, err := svc.DataUsage(ctx, "mpu")
+			require.NoError(t, err)
+			require.Len(t, infos, 1)
+			return infos[0]
+		}
+		done, err := svc.NewMultipartUpload(ctx, object.NewMultipartInput{Bucket: "mpu", Key: "done"})
+		require.NoError(t, err)
+		p1 := uploadPart(t, svc, "mpu", "done", done.UploadID, 1, payload(40))
+		gone, err := svc.NewMultipartUpload(ctx, object.NewMultipartInput{Bucket: "mpu", Key: "gone"})
+		require.NoError(t, err)
+		uploadPart(t, svc, "mpu", "gone", gone.UploadID, 1, payload(30))
+		uploadPart(t, svc, "mpu", "gone", gone.UploadID, 2, payload(2*testBlockSize))
+		u := usage()
+		assert.Zero(t, u.Size)
+		assert.Equal(t, uint64(40+30+2*testBlockSize), u.UploadSize)
+
+		_, err = svc.CompleteMultipartUpload(ctx, object.CompleteMultipartInput{Bucket: "mpu", Key: "done", UploadID: done.UploadID,
+			Parts: []domain.CompletePart{{Number: 1, ETag: p1.ETag}}})
+		require.NoError(t, err)
+		u = usage()
+		assert.Equal(t, uint64(40), u.Size)
+		assert.Equal(t, uint64(30+2*testBlockSize), u.UploadSize)
+		require.NoError(t, svc.AbortMultipartUpload(ctx, "mpu", "gone", gone.UploadID))
+		assert.Zero(t, usage().UploadSize)
+	})
+}

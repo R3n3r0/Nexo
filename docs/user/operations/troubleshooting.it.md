@@ -129,7 +129,7 @@ della banda.
 
 | Codice | Significato |
 |--------|-------------|
-| `XNexoQuotaExceeded` (507) | quota del bucket superata (`nexoctl quota info local/bucket`) |
+| `XNexoQuotaExceeded` (507) | quota del bucket superata (`nexoctl quota info local/bucket`); le parti degli upload multipart in corso contano finché l'upload non viene completato o annullato (`nexoctl rm --incomplete --recursive --force local/bucket/`) |
 | `XNexoStorageFull` (507) | dischi pieni: libera spazio o aggiungi un pool |
 | `XNexoParentIsObject` (400) | una chiave non può essere anche il prefisso di altre: esiste `a/b` e si scrive `a/b/c` |
 | `XNexoObjectExistsAsDirectory` (400) | il caso opposto: esiste `a/b/c` e si scrive `a/b` |

@@ -130,7 +130,7 @@ bandwidth.
 
 | Code | Meaning |
 |------|---------|
-| `XNexoQuotaExceeded` (507) | bucket quota exceeded (`nexoctl quota info local/bucket`) |
+| `XNexoQuotaExceeded` (507) | bucket quota exceeded (`nexoctl quota info local/bucket`); the parts of the multipart uploads in progress count until the upload is completed or aborted (`nexoctl rm --incomplete --recursive --force local/bucket/`) |
 | `XNexoStorageFull` (507) | drives full: free some space or add a pool |
 | `XNexoParentIsObject` (400) | a key cannot also be the prefix of other keys: `a/b` exists and `a/b/c` is written |
 | `XNexoObjectExistsAsDirectory` (400) | the opposite case: `a/b/c` exists and `a/b` is written |

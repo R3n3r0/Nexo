@@ -9,10 +9,14 @@
 // The usage of a bucket is estimated as:
 //
 //	base (the scanner usage of the deployment, or a walk of the bucket, whichever is newer)
+//	+ the parts of the multipart uploads in progress (found by the last walk, or stored by this node since)
 //	+ the bytes this node committed to the bucket after the base was measured
 //	+ the bytes of the writes in progress on this node
 //
-// so that a quota is not exceeded between two scanner cycles. The base
+// so that a quota is not exceeded between two scanner cycles. The parts
+// of an upload hold space from their upload to the completion of the
+// upload (they become the object: the completion adds nothing) or its
+// abort. The base
 // counts the whole deployment (the scanner and the walk read every node);
 // the writes of the other nodes since the base are counted when the base
 // is refreshed. A write whose estimate exceeds the quota is refused only
@@ -77,8 +81,13 @@ type Usage struct {
 	Base     uint64    `json:"base"`
 	BaseTime time.Time `json:"baseTime"`
 	Source   string    `json:"source"`
+	// Uploads counts the parts of the multipart uploads in progress.
+	Uploads uint64 `json:"uploads"`
 	// Recent counts the bytes this node committed after BaseTime,
 	// Reserved those of the writes in progress on this node.
 	Recent   uint64 `json:"recent"`
 	Reserved uint64 `json:"reserved"`
 }
+
+// used returns the bytes the bucket holds, the writes in progress apart.
+func (u Usage) used() uint64 { return u.Base + u.Uploads + u.Recent }

@@ -1079,6 +1079,30 @@ func (l *layer) uploadsOf(ctx context.Context, bucket string) ([]uploadMeta, err
 	return all, nil
 }
 
+// uploadSize returns the logical size of the parts of the in-progress
+// uploads of a bucket across all stores: they hold space until the upload
+// is completed or aborted, and count against the quota (DataUsage). The
+// part descriptions are read as stored: no key is needed.
+func (l *layer) uploadSize(ctx context.Context, bucket string) (uint64, error) {
+	var size uint64
+	for _, st := range l.sets {
+		infos, err := st.StatGlob(ctx, uploadsDir(bucket)+"/*/"+uploadFile)
+		if err != nil {
+			return 0, fmt.Errorf("%s: list uploads: %w", l.name, err)
+		}
+		for _, info := range infos {
+			parts, err := l.listParts(ctx, st, path.Dir(info.Name))
+			if err != nil {
+				return 0, err
+			}
+			for _, p := range parts {
+				size += uint64(max(p.plainSize(), 0)) // #nosec G115 -- a non-negative size
+			}
+		}
+	}
+	return size, nil
+}
+
 // uploadBefore orders uploads by key, initiation time and id.
 func uploadBefore(a, b uploadMeta) bool {
 	if a.Key != b.Key {
