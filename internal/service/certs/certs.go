@@ -647,13 +647,24 @@ func best(list []*loaded, now time.Time) *tls.Certificate {
 // unexpired reports a certificate that has not expired at now.
 func unexpired(l *loaded, now time.Time) bool { return now.Before(l.meta.NotAfter) }
 
-// alpnCertificate returns the TLS-ALPN-01 certificate of a domain.
+// alpnCertificate returns the TLS-ALPN-01 certificate of a domain: the one
+// of an order of this node (in memory) or, published in the store by the
+// leader, the one of a name a distribution serves. Any other name is
+// refused without I/O: the handshakes come before any authentication.
 func (s *service) alpnCertificate(ctx context.Context, name string) (*tls.Certificate, error) {
 	if c, ok := s.alpn.Load(name); ok {
 		return c.(*tls.Certificate), nil
 	}
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if !validDNSName(name) {
+		return nil, fmt.Errorf("certs: no TLS-ALPN-01 challenge for %q: %w", name, ErrChallengeNotFound)
+	}
+	if s.deps.Hosts != nil {
+		if _, ok := s.deps.Hosts.CertificateFor(ctx, name); !ok {
+			return nil, fmt.Errorf("certs: no TLS-ALPN-01 challenge for %q: %w", name, ErrChallengeNotFound)
+		}
 	}
 	data, err := s.deps.Store.Get(ctx, alpnDir+"/"+name+docSuffix)
 	if err != nil {

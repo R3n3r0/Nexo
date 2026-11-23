@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"log/slog"
 	"sync/atomic"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	tmock "github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/acme"
 
 	"github.com/r3n3r0/nexo/internal/clock"
 	"github.com/r3n3r0/nexo/internal/domain"
@@ -190,6 +192,43 @@ func TestSNIScopedToDistributions(t *testing.T) {
 	assert.Equal(t, "old.example.com", servedName("old.example.com"))
 	fake.Advance(2 * 24 * time.Hour)
 	assert.Empty(t, servedName("old.example.com"), "an expired certificate is never presented")
+}
+
+// TestALPNChallengeScopedToDistributions: a TLS-ALPN-01 handshake reads
+// the challenge certificate the leader published only for a name a
+// distribution serves; any other name, or one that is not a host name, is
+// refused before the store (regression: every random SNI cost a store
+// read).
+func TestALPNChallengeScopedToDistributions(t *testing.T) {
+	ctx := context.Background()
+	docs := &memDocs{docs: map[string][]byte{}}
+	hosts := hostBindings{"www.example.com": "acme-site"}
+	nodes := deploymentWith(t, docs, []cluster.Leader{leader(t, false)}, nil, hosts, clock.NewReal())
+	sealer, err := certs.NewSealer(certs.DeriveKey("root", "root-secret", "deployment"))
+	require.NoError(t, err)
+	ca := newCA(t, "ca")
+	publish := func(name string) {
+		chain, key := ca.leaf(t, []string{name}, time.Now().Add(-time.Hour), time.Now().Add(time.Hour))
+		plain, err := json.Marshal(map[string]string{"chain": chain, "key": key})
+		require.NoError(t, err)
+		sealed, err := sealer.Seal(ctx, plain, []byte("nexo-cert:alpn:"+name))
+		require.NoError(t, err)
+		docs.mu.Lock()
+		docs.docs["acme/alpn/"+name+".json"] = sealed
+		docs.mu.Unlock()
+	}
+	publish("www.example.com")
+	publish("other.example.com")
+	hello := func(name string) (*tls.Certificate, error) {
+		return nodes[0].svc.GetCertificate(&tls.ClientHelloInfo{ServerName: name, SupportedProtos: []string{acme.ALPNProto}})
+	}
+	c, err := hello("www.example.com")
+	require.NoError(t, err)
+	require.NotNil(t, c, "the challenge of a distribution, published by the leader")
+	for _, name := range []string{"other.example.com", "", "..", "a/../b.example.com", "random-1234.example.com"} {
+		_, err := hello(name)
+		require.ErrorIs(t, err, certs.ErrChallengeNotFound, name)
+	}
 }
 
 // TestUploadRefusesTheNamesOfTheDeployment: a certificate for the S3 or
