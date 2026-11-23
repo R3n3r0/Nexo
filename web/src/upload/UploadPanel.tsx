@@ -25,7 +25,7 @@ import { useTranslation } from 'react-i18next';
 
 import { formatBytes } from '@/lib/format';
 
-import type { UploadItem, UploadStatus } from './manager';
+import { canRetry, type UploadItem, type UploadStatus } from './manager';
 import { useUploadManager, useUploadSnapshot } from './UploadProvider';
 
 const statusColor: Record<UploadStatus, string> = {
@@ -89,7 +89,7 @@ function UploadRow({ item }: { item: UploadItem }) {
               </ActionIcon>
             </Tooltip>
           ) : null}
-          {item.status === 'failed' ? (
+          {canRetry(item) ? (
             <Tooltip label={t('uploadQueue.retry')}>
               <ActionIcon
                 variant="subtle"
