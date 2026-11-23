@@ -13,6 +13,8 @@ export interface PlaybackClaims {
   sid: string;
   /** Issue and expiry, Unix seconds. */
   iat: number;
+  /** Issue, Unix microseconds (absent from older tokens). */
+  iatu?: number;
   exp: number;
   /** "session" when the video plays only in the Nexo player (advanced playback). */
   m?: 'session';

@@ -2,7 +2,9 @@ package playback_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"strings"
 	"sync"
@@ -146,9 +148,11 @@ func TestIssueValidation(t *testing.T) {
 
 // TestRevocation: a revoked token, or every token of a revoked viewer,
 // stops playing on every node (after the refresh of the other node); a
-// token issued after the revocation of its viewer plays; revoking a
-// session in a bucket leaves the token of another bucket alone, a
-// revocation stored before (by session id alone) still applies.
+// token issued after the revocation of its viewer plays, even within the
+// same second (a revocation of a viewer stored before, in seconds,
+// revokes that whole second); revoking a session in a bucket leaves the
+// token of another bucket alone, a revocation stored before (by session
+// id alone) still applies.
 //
 // covers: S-OBJ-17
 func TestRevocation(t *testing.T) {
@@ -182,6 +186,28 @@ func TestRevocation(t *testing.T) {
 	require.ErrorIs(t, verify(node2, b), domain.ErrAccessDenied)
 	clk.Advance(time.Second)
 	require.NoError(t, verify(node2, issue("bob")), "a token issued afterwards")
+
+	clk.Advance(time.Millisecond)
+	before := issue("dave")
+	clk.Advance(time.Millisecond)
+	require.NoError(t, node1.RevokeSubject(ctx, "lms", "dave"))
+	clk.Advance(time.Millisecond)
+	after := issue("dave")
+	require.ErrorIs(t, verify(node1, before), domain.ErrAccessDenied)
+	require.NoError(t, verify(node1, after), "a token issued right after, in the same second")
+	clk.Advance(playback.DefaultRefresh)
+	require.NoError(t, verify(node2, after), "on the other node")
+
+	// A revocation stored before, in seconds: the tokens of that second
+	// are revoked, the later ones play.
+	sum := sha256.Sum256([]byte("lms\x00erin"))
+	seconds, err := json.Marshal(map[string]int64{"before": clk.Now().Unix(), "exp": clk.Now().Add(time.Hour).Unix()})
+	require.NoError(t, err)
+	require.NoError(t, docs.Put(ctx, "media/playback/subjects/"+hex.EncodeToString(sum[:16]), seconds))
+	same := issue("erin")
+	clk.Advance(playback.DefaultRefresh)
+	require.ErrorIs(t, verify(node2, same), domain.ErrAccessDenied, "issued in the second of a revocation stored before")
+	require.NoError(t, verify(node2, issue("erin")), "issued after a revocation stored before")
 
 	require.ErrorIs(t, node1.Revoke(ctx, "lms", "../x"), domain.ErrInvalidArgument)
 	require.ErrorIs(t, node1.Revoke(ctx, "", a.Claims.SessionID), domain.ErrInvalidArgument)

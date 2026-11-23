@@ -96,9 +96,13 @@ type Claims struct {
 	// SessionID identifies the token (its stream) for the revocations and
 	// the simultaneous streams.
 	SessionID string `json:"sid"`
-	// IssuedAt and ExpiresAt are Unix times, in seconds.
-	IssuedAt  int64 `json:"iat"`
-	ExpiresAt int64 `json:"exp"`
+	// IssuedAt and ExpiresAt are Unix times, in seconds; IssuedAtMicro is
+	// IssuedAt in microseconds (absent from the tokens issued before it
+	// existed), so that a token issued right after the revocation of its
+	// viewer plays.
+	IssuedAt      int64 `json:"iat"`
+	IssuedAtMicro int64 `json:"iatu,omitempty"`
+	ExpiresAt     int64 `json:"exp"`
 	// Mode is ModeSession for a video that plays only in a session of the
 	// player of Nexo (when the token was issued), empty otherwise.
 	Mode string `json:"m,omitempty"`
