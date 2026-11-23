@@ -136,9 +136,11 @@ nexoctl media reprocess local/lms/corsi/intro.mp4    # ogni video caricato prima
    spazio delle rendition.
 2. Ogni token di riproduzione ha un codice segreto di 64 bit; il segmento *n* dei suoi flussi viene dalla variante A
    o B secondo il bit *n mod 64*. Una copia di pochi minuti porta l'intero codice.
-3. All'emissione, Nexo registra il token (soggetto, filigrana, sessione, orari) nel bucket, cifrato, sotto
-   `.nexo-media/.forensic/`. Un video marcato non va mai in streaming prima che esistano le sue rendition marcate
-   (503 nel frattempo), e mai dall'originale.
+3. All'emissione, Nexo registra il token (soggetto, filigrana, sessione, orari) nei documenti di sistema, cifrato,
+   fuori dalla portata dei client del bucket (nessuna richiesta S3, regola di lifecycle o quota li tocca; i record
+   delle versioni precedenti, sotto `.nexo-media/.forensic/` del bucket, sono ancora letti dal tracciamento). Un video
+   marcato non va mai in streaming prima che esistano le sue rendition marcate (503 nel frattempo), e mai
+   dall'originale.
 
 **Risalire a una fuga.** Scarica la copia (convertila in MP4 con video H.264 se serve), poi:
 

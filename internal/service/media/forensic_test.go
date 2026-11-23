@@ -5,7 +5,8 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
-	"io"
+	"fmt"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,8 +18,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/r3n3r0/nexo/internal/domain"
+	"github.com/r3n3r0/nexo/internal/service/lock"
 	"github.com/r3n3r0/nexo/internal/service/media"
-	"github.com/r3n3r0/nexo/internal/service/object"
+	"github.com/r3n3r0/nexo/internal/service/storage"
+	"github.com/r3n3r0/nexo/internal/service/sysstore"
+	"github.com/r3n3r0/nexo/internal/testutil"
 )
 
 // forensicFixture is a video with a forensic rendition: its A variant
@@ -26,6 +30,7 @@ import (
 // altered: the same boxes, the same segments, other pictures).
 type forensicFixture struct {
 	s          *store
+	docs       sysstore.Store
 	protected  media.Service
 	clear      media.Service
 	src        media.Source
@@ -57,14 +62,8 @@ func newForensicFixture(t *testing.T, forensic bool) *forensicFixture {
 	require.NoError(t, err)
 	s.put(dir+domain.MediaStatusFile, status)
 
-	// The trace records, stored and listed like objects.
-	objects.EXPECT().PutObject(tmock.Anything, tmock.Anything).RunAndReturn(
-		func(_ context.Context, in object.PutObjectInput) (domain.ObjectInfo, error) {
-			data, err := io.ReadAll(in.Reader)
-			require.NoError(t, err)
-			s.put(in.Key, data)
-			return s.info[in.Key], nil
-		}).Maybe()
+	// The trace records the deployments before kept in the bucket, listed
+	// like objects; those of now in the system store.
 	objects.EXPECT().ListObjects(tmock.Anything, tmock.Anything).RunAndReturn(
 		func(_ context.Context, in domain.ListObjectsInput) (domain.ListObjectsResult, error) {
 			var out domain.ListObjectsResult
@@ -79,11 +78,33 @@ func newForensicFixture(t *testing.T, forensic bool) *forensicFixture {
 
 	p := domain.MediaProtection{Enabled: true, Forensic: true}
 	require.NoError(t, p.Validate())
-	f.protected, err = media.New(media.Deps{Objects: objects, Protections: protections{p}},
+	drives := make([]storage.StorageAPI, 4)
+	for i := range drives {
+		drives[i] = testutil.NewLocalDriveIndex(t, "", i)
+	}
+	f.docs, err = sysstore.New(sysstore.Deps{Drives: drives, Locks: lock.NewLocal(lock.Deps{})})
+	require.NoError(t, err)
+	f.protected, err = media.New(media.Deps{Objects: objects, Protections: protections{p}, Store: f.docs},
 		media.WithTargetSegment(time.Second), media.WithProtectionKey([]byte("0123456789abcdef0123456789abcdef")))
 	require.NoError(t, err)
 	f.clear = newService(t, objects)
 	return f
+}
+
+// records returns the trace records of the system store: their path and
+// their content.
+func (f *forensicFixture) records(t *testing.T) map[string][]byte {
+	t.Helper()
+	out := map[string][]byte{}
+	for low := range 256 {
+		dir := fmt.Sprintf("media/forensic/videos/%02x", low)
+		docs, err := f.docs.List(context.Background(), dir)
+		require.NoError(t, err)
+		for name, data := range docs {
+			out[dir+"/"+name] = data
+		}
+	}
+	return out
 }
 
 // bitsOf plays every segment of the rendition as viewer and tells, for
@@ -171,10 +192,12 @@ func TestForensicSegments(t *testing.T) {
 	require.ErrorIs(t, err, domain.ErrServiceUnavailable, "no key of an unmarked rendition")
 }
 
-// TestForensicTrace: the trace record of a token is stored encrypted and
-// found back from the bits its streams carry, even with a wrong bit among
-// those naming its directory; a record not sealed by the deployment is
-// ignored.
+// TestForensicTrace: the trace record of a token is stored encrypted in
+// the system store, never in the bucket (where its clients could delete
+// it), and found back from the bits its streams carry, even with a wrong
+// bit among those naming its directory; the records the deployments
+// before kept in the bucket are found too; a record not sealed by the
+// deployment is ignored.
 //
 // covers: S-OBJ-19
 func TestForensicTrace(t *testing.T) {
@@ -185,15 +208,17 @@ func TestForensicTrace(t *testing.T) {
 		require.NoError(t, f.protected.RecordTrace(ctx, domain.MediaTrace{Bucket: "videos", Key: "lesson.mp4", SessionID: sid,
 			Subject: "student-" + sid, Watermark: "mario@example.com", IssuedAt: int64(1000 + i), ExpiresAt: 9999}))
 	}
+	for k := range f.s.objects {
+		assert.False(t, strings.HasPrefix(k, domain.MediaTracePrefix), "a record in the bucket: %s", k)
+	}
 	var records []string
-	for k, v := range f.s.objects {
-		if strings.HasPrefix(k, domain.MediaTracePrefix) {
-			records = append(records, k)
-			assert.NotContains(t, string(v), "student-", "encrypted")
-		}
+	for k, v := range f.records(t) {
+		records = append(records, k)
+		assert.NotContains(t, string(v), "student-", "encrypted")
 	}
 	require.Len(t, records, len(sids))
-	// A forged record next to them.
+	// A forged record next to them, in the store and in the bucket.
+	require.NoError(t, f.docs.Put(ctx, "media/forensic/videos/00/0000000000000000.ff", []byte("forged record, not sealed by this deployment")))
 	f.s.put(domain.MediaTracePrefix+"0000/0000000000000000.ff", []byte("forged record, not sealed by this deployment"))
 
 	read := f.bitsOf(t, sids[0])
@@ -213,8 +238,7 @@ func TestForensicTrace(t *testing.T) {
 	var code uint64
 	for _, k := range records {
 		if strings.HasSuffix(k, "."+sids[0]) {
-			_, file, _ := strings.Cut(strings.TrimPrefix(k, domain.MediaTracePrefix), "/")
-			code, err = strconv.ParseUint(file[:16], 16, 64)
+			code, err = strconv.ParseUint(path.Base(k)[:16], 16, 64)
 			require.NoError(t, err)
 		}
 	}
@@ -232,6 +256,18 @@ func TestForensicTrace(t *testing.T) {
 	require.NotEmpty(t, matches, "a wrong bit in the directory")
 	assert.Equal(t, sids[0], matches[0].SessionID)
 	assert.Equal(t, domain.MediaTraceBits-1, matches[0].Agree)
+
+	// A record of the deployments before, in the bucket.
+	legacy := "dd"
+	key, sealed, err := media.SealBucketTrace(f.protected, domain.MediaTrace{Bucket: "videos", Key: "lesson.mp4", SessionID: legacy,
+		Subject: "student-old", IssuedAt: 900, ExpiresAt: 9999})
+	require.NoError(t, err)
+	f.s.put(key, sealed)
+	matches, err = f.protected.Trace(ctx, "videos", f.bitsOf(t, legacy), 10)
+	require.NoError(t, err)
+	found = slices.IndexFunc(matches, func(m domain.MediaTraceMatch) bool { return m.SessionID == legacy })
+	require.GreaterOrEqual(t, found, 0, "%+v", matches)
+	assert.Equal(t, "student-old", matches[found].Subject)
 
 	_, err = f.protected.Trace(ctx, "videos", "???", 10)
 	require.ErrorIs(t, err, domain.ErrInvalidArgument)

@@ -176,9 +176,11 @@ The visible watermark can be cropped or blurred. The forensic watermark is invis
 2. Every playback token has a 64-bit **code**, `HMAC-SHA256(media key, "nexo/media/forensic-code-v1\0" ‖ session
    id)[:8]`. Segment *n* of its streams comes from variant B when bit *n mod 64* of the code is 1, from A otherwise
    (both encrypted with the keys of A). A copy of a few minutes carries the code.
-3. At issue, the token's **trace record** (subject, watermark, session, times) is stored in the bucket under
-   `.nexo-media/.forensic/`, sealed with AES-GCM by a key derived from the media protection key: no token is issued
-   without it. A marked video never streams before its marked renditions exist (503), and never from the original.
+3. At issue, the token's **trace record** (subject, watermark, session, times) is stored in the system store
+   (`media/forensic/<bucket>/<low 8 bits of the code>/<code>.<session>`), sealed with AES-GCM by a key derived from
+   the media protection key and bound to its path: no token is issued without it, and no client of the bucket can
+   delete it (S3, lifecycle, quota). The records of the earlier versions, kept in the bucket under
+   `.nexo-media/.forensic/`, are still read by the trace. A marked video never streams before its marked renditions exist (503), and never from the original.
 4. To trace a leaked copy, `nexo-media-worker trace` decodes it next to the two variants and gives, for every few
    pictures, a vote: `2·Σ(copy − mid)(A − B) / Σ(A − B)²`, about +1 for A and −1 for B (about ±0.75 after a
    re-encode to 240p at 250 kbit/s). `POST /api/v1/buckets/{bucket}/objects/playback-trace?key=…`

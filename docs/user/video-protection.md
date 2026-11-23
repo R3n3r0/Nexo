@@ -140,9 +140,10 @@ nexoctl media reprocess local/lms/courses/intro.mp4    # each video uploaded bef
    differing by an invisible pattern of ±2 luma levels): twice the encoding time and the storage of the renditions.
 2. Every playback token has a secret 64-bit code; segment *n* of its streams comes from variant A or B according to
    bit *n mod 64*. A copy of a few minutes carries the whole code.
-3. At issue, Nexo records the token (subject, watermark, session, times) in the bucket, encrypted, under
-   `.nexo-media/.forensic/`. A marked video never streams before its marked renditions exist (503 meanwhile), and
-   never from the original.
+3. At issue, Nexo records the token (subject, watermark, session, times) in the system documents, encrypted, out of
+   reach of the clients of the bucket (no S3 request, lifecycle rule or quota touches them; the records of earlier
+   versions, under `.nexo-media/.forensic/` of the bucket, are still read when tracing). A marked video never
+   streams before its marked renditions exist (503 meanwhile), and never from the original.
 
 **Tracing a leak.** Download the copy (convert it to an MP4 with H.264 video if needed), then:
 

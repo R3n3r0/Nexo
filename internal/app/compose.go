@@ -430,8 +430,14 @@ func compose(ctx context.Context, d composeDeps) (*services, error) {
 	// listener (share links). The protected videos are encrypted with keys
 	// derived, like the session key, from the root credentials and the
 	// deployment ID: every node serves the same keys, nothing is stored.
+	// The trace records of the forensic watermark live in the system
+	// documents, out of reach of the clients of the buckets.
 	protectionKey := media.DeriveProtectionKey(cfg.RootUser, cfg.RootPassword, d.deploymentID)
-	mediaSvc, err := media.New(media.Deps{Objects: objects, Protections: buckets, Logger: logger.With("component", "media")},
+	mediaStore, err := mediaDocs(d, stores.docs, logger)
+	if err != nil {
+		return nil, err
+	}
+	mediaSvc, err := media.New(media.Deps{Objects: objects, Protections: buckets, Store: mediaStore, Logger: logger.With("component", "media")},
 		media.WithProtectionKey(protectionKey))
 	if err != nil {
 		return nil, err
@@ -439,7 +445,7 @@ func compose(ctx context.Context, d composeDeps) (*services, error) {
 	// The playback tokens of the videos, signed with the same key; their
 	// revocations and the streams of the viewers live in the system
 	// documents shared by the nodes.
-	playbackSvc, err := newPlayback(d, stores.docs, buckets, mediaSvc, protectionKey, registry, logger)
+	playbackSvc, err := newPlayback(d, mediaStore, buckets, mediaSvc, protectionKey, registry, logger)
 	if err != nil {
 		return nil, err
 	}

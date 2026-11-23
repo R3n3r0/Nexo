@@ -15,6 +15,7 @@ import (
 
 	"github.com/r3n3r0/nexo/internal/domain"
 	"github.com/r3n3r0/nexo/internal/service/object"
+	"github.com/r3n3r0/nexo/internal/service/sysstore"
 )
 
 // Deps are the dependencies of the service.
@@ -24,7 +25,10 @@ type Deps struct {
 	// Protections returns the download protection of the buckets
 	// (optional: no video is protected without it).
 	Protections Protections
-	Logger      *slog.Logger
+	// Store keeps the trace records of the forensic watermark, shared by
+	// the nodes (required by RecordTrace).
+	Store  sysstore.Store
+	Logger *slog.Logger
 }
 
 type service struct {

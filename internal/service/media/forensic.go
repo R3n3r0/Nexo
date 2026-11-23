@@ -18,7 +18,6 @@ import (
 	"strings"
 
 	"github.com/r3n3r0/nexo/internal/domain"
-	"github.com/r3n3r0/nexo/internal/service/object"
 )
 
 // The forensic watermark (docs/proposals/video-protection.md §11): the
@@ -27,8 +26,11 @@ import (
 // comes from the variant bit n mod 64 of the code of its playback token
 // selects (traceBit). The code derives from the session id of the token
 // and the protection key: no one else computes it. At the issue of a
-// token, its trace record (whom the code names) is stored in the bucket,
-// encrypted: Trace finds it back from the bits read from a leaked copy.
+// token, its trace record (whom the code names) is stored in the system
+// store, encrypted, out of reach of the clients of the bucket: Trace finds
+// it back from the bits read from a leaked copy. The deployments before
+// kept the records in the bucket (domain.MediaTracePrefix): Trace reads
+// them too.
 
 // Labels of the keys of the forensic watermark.
 const (
@@ -38,6 +40,10 @@ const (
 
 // maxTraceScan bounds the trace records a search reads.
 const maxTraceScan = 1_000_000
+
+// docsTraces is the directory of the trace records in the system store:
+// docsTraces/<bucket>/<low 8 bits of the code>/<code>.<session id>.
+const docsTraces = "media/forensic"
 
 // traceCode is the code of the streams of a playback token.
 func (s *service) traceCode(sessionID string) uint64 {
@@ -88,9 +94,10 @@ func (s *service) variantB(ctx context.Context, src Source, a *cached) *cached {
 	return b
 }
 
-// traceRecordKey is the key of the trace record of a token.
-func traceRecordKey(code uint64, sessionID string) string {
-	return fmt.Sprintf("%s%04x/%016x.%s", domain.MediaTracePrefix, code&0xffff, code, sessionID)
+// traceDir is the directory of the system store holding the trace
+// records of a bucket whose code ends with the 8 bits of code.
+func traceDir(bucket string, code uint64) string {
+	return fmt.Sprintf("%s/%s/%02x", docsTraces, bucket, code&0xff)
 }
 
 // traceAEAD is the cipher of the trace records.
@@ -109,6 +116,9 @@ func (s *service) RecordTrace(ctx context.Context, t domain.MediaTrace) error {
 	if len(s.opts.protectionKey) == 0 {
 		return fmt.Errorf("%w: no protection key", domain.ErrInvalidArgument)
 	}
+	if s.deps.Store == nil {
+		return fmt.Errorf("%w: the trace records need the system store", domain.ErrServiceUnavailable)
+	}
 	if t.SessionID == "" || strings.Trim(t.SessionID, "0123456789abcdef") != "" {
 		return fmt.Errorf("%w: invalid session id %q", domain.ErrInvalidArgument, t.SessionID)
 	}
@@ -122,18 +132,13 @@ func (s *service) RecordTrace(ctx context.Context, t domain.MediaTrace) error {
 	if err != nil {
 		return err
 	}
-	key := traceRecordKey(code, t.SessionID)
+	path := fmt.Sprintf("%s/%016x.%s", traceDir(t.Bucket, code), code, t.SessionID)
 	nonce := make([]byte, aead.NonceSize(), aead.NonceSize()+len(plain)+aead.Overhead())
 	if _, err := rand.Read(nonce); err != nil {
 		return err
 	}
-	// Bound to its key: a record cannot be passed off as another.
-	sealed := aead.Seal(nonce, nonce, plain, []byte(key))
-	_, err = s.deps.Objects.PutObject(ctx, object.PutObjectInput{
-		Bucket: t.Bucket, Key: key, Reader: bytes.NewReader(sealed), Size: int64(len(sealed)),
-		ContentType: "application/octet-stream",
-	})
-	if err != nil {
+	// Bound to its path: a record cannot be passed off as another.
+	if err := s.deps.Store.Put(ctx, path, aead.Seal(nonce, nonce, plain, []byte(path))); err != nil {
 		return fmt.Errorf("media: trace record: %w", err)
 	}
 	return nil
@@ -152,28 +157,38 @@ func (s *service) Trace(ctx context.Context, bucket, read string, limit int) ([]
 	if err != nil {
 		return nil, err
 	}
-	// The low 16 bits name the directory of the records: known, that
-	// directory is read first. The match tolerates wrong bits, which may
-	// be among the low 16 too: unless a record there agrees with every
-	// bit, every other record is read as well.
-	var (
-		matches []domain.MediaTraceMatch
-		scanned int
-		dir     string
-	)
+	// The low bits of the code name the directory of a record (8 in the
+	// system store, 16 in the bucket): known, that directory is read
+	// first. The match tolerates wrong bits, which may be among them too:
+	// unless a record there agrees with every bit, every other record is
+	// read as well.
+	sc := &traceScan{aead: aead, bucket: bucket, want: want, mask: mask}
+	storeDir, bucketDir := "", ""
+	if mask&0xff == 0xff {
+		storeDir = traceDir(bucket, want)
+		if err := s.scanStoredTraces(ctx, sc, storeDir); err != nil {
+			return nil, err
+		}
+	}
 	if mask&0xffff == 0xffff {
-		dir = fmt.Sprintf("%s%04x/", domain.MediaTracePrefix, want&0xffff)
-		if matches, err = s.scanTraces(ctx, aead, bucket, dir, "", want, mask, &scanned); err != nil {
+		bucketDir = fmt.Sprintf("%s%04x/", domain.MediaTracePrefix, want&0xffff)
+		if err := s.scanTraces(ctx, sc, bucketDir, ""); err != nil {
 			return nil, err
 		}
 	}
-	if !slices.ContainsFunc(matches, func(m domain.MediaTraceMatch) bool { return m.Agree == m.Compared }) {
-		more, err := s.scanTraces(ctx, aead, bucket, domain.MediaTracePrefix, dir, want, mask, &scanned)
-		if err != nil {
+	if !slices.ContainsFunc(sc.matches, func(m domain.MediaTraceMatch) bool { return m.Agree == m.Compared }) {
+		for low := range uint64(256) {
+			if dir := traceDir(bucket, low); dir != storeDir {
+				if err := s.scanStoredTraces(ctx, sc, dir); err != nil {
+					return nil, err
+				}
+			}
+		}
+		if err := s.scanTraces(ctx, sc, domain.MediaTracePrefix, bucketDir); err != nil {
 			return nil, err
 		}
-		matches = append(matches, more...)
 	}
+	matches := sc.matches
 	slices.SortFunc(matches, func(a, b domain.MediaTraceMatch) int {
 		if d := (b.Agree - b.Compared) - (a.Agree - a.Compared); d != 0 {
 			return d
@@ -186,63 +201,114 @@ func (s *service) Trace(ctx context.Context, bucket, read string, limit int) ([]
 	return matches, nil
 }
 
-// scanTraces returns the trace records under prefix (but those under
-// skip, already read) agreeing with the bits want of mask; scanned counts
-// the records read, bounded by maxTraceScan.
-func (s *service) scanTraces(ctx context.Context, aead cipher.AEAD, bucket, prefix, skip string, want, mask uint64, scanned *int) ([]domain.MediaTraceMatch, error) {
-	var matches []domain.MediaTraceMatch
-	in := domain.ListObjectsInput{Bucket: bucket, Prefix: prefix}
-	for *scanned < maxTraceScan {
+// traceScan is a search of the trace records of a bucket agreeing with
+// the bits want of mask.
+type traceScan struct {
+	aead    cipher.AEAD
+	bucket  string
+	want    uint64
+	mask    uint64
+	scanned int
+	matches []domain.MediaTraceMatch
+}
+
+// agrees returns the bits of the code a record name holds
+// (<code>.<session id>) agreeing with the search, ok when they are enough
+// for the record to name the token.
+func (sc *traceScan) agrees(name string) (agree, compared int, ok bool) {
+	codeHex, _, found := strings.Cut(name, ".")
+	if !found {
+		return 0, 0, false
+	}
+	code, err := strconv.ParseUint(codeHex, 16, 64)
+	if err != nil {
+		return 0, 0, false
+	}
+	compared = bits.OnesCount64(sc.mask)
+	agree = compared - bits.OnesCount64((code^sc.want)&sc.mask)
+	// More than an eighth of the bits wrong: not this token.
+	return agree, compared, (compared-agree)*8 <= compared
+}
+
+// scanStoredTraces adds the trace records of a directory of the system
+// store agreeing with the search.
+func (s *service) scanStoredTraces(ctx context.Context, sc *traceScan, dir string) error {
+	if s.deps.Store == nil || sc.scanned >= maxTraceScan {
+		return nil
+	}
+	docs, err := s.deps.Store.List(ctx, dir)
+	if err != nil {
+		return fmt.Errorf("media: trace records: %w", err)
+	}
+	for name, data := range docs {
+		sc.scanned++
+		agree, compared, ok := sc.agrees(name)
+		if !ok {
+			continue
+		}
+		t, err := openTrace(sc.aead, data, dir+"/"+name)
+		if err != nil {
+			s.deps.Logger.WarnContext(ctx, "media: trace record unreadable", "bucket", sc.bucket, "record", name, "err", err)
+			continue
+		}
+		sc.matches = append(sc.matches, domain.MediaTraceMatch{MediaTrace: *t, Agree: agree, Compared: compared})
+	}
+	return nil
+}
+
+// scanTraces adds the trace records the deployments before kept in the
+// bucket under prefix (but those under skip, already read) agreeing with
+// the search.
+func (s *service) scanTraces(ctx context.Context, sc *traceScan, prefix, skip string) error {
+	in := domain.ListObjectsInput{Bucket: sc.bucket, Prefix: prefix}
+	for sc.scanned < maxTraceScan {
 		page, err := s.deps.Objects.ListObjects(ctx, in)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		for _, o := range page.Objects {
 			if skip != "" && strings.HasPrefix(o.Key, skip) {
 				continue
 			}
-			*scanned++
-			name := strings.TrimPrefix(o.Key, domain.MediaTracePrefix)
-			_, file, ok := strings.Cut(name, "/")
-			codeHex, _, ok2 := strings.Cut(file, ".")
-			if !ok || !ok2 {
+			sc.scanned++
+			_, file, found := strings.Cut(strings.TrimPrefix(o.Key, domain.MediaTracePrefix), "/")
+			if !found {
 				continue
 			}
-			code, err := strconv.ParseUint(codeHex, 16, 64)
+			agree, compared, ok := sc.agrees(file)
+			if !ok {
+				continue
+			}
+			t, err := s.readTrace(ctx, sc.aead, sc.bucket, o.Key)
 			if err != nil {
+				s.deps.Logger.WarnContext(ctx, "media: trace record unreadable", "bucket", sc.bucket, "key", o.Key, "err", err)
 				continue
 			}
-			compared := bits.OnesCount64(mask)
-			agree := compared - bits.OnesCount64((code^want)&mask)
-			// More than an eighth of the bits wrong: not this token.
-			if (compared-agree)*8 > compared {
-				continue
-			}
-			t, err := s.readTrace(ctx, aead, bucket, o.Key)
-			if err != nil {
-				s.deps.Logger.WarnContext(ctx, "media: trace record unreadable", "bucket", bucket, "key", o.Key, "err", err)
-				continue
-			}
-			matches = append(matches, domain.MediaTraceMatch{MediaTrace: *t, Agree: agree, Compared: compared})
+			sc.matches = append(sc.matches, domain.MediaTraceMatch{MediaTrace: *t, Agree: agree, Compared: compared})
 		}
 		if !page.IsTruncated {
 			break
 		}
 		in.ContinuationToken = page.NextContinuationToken
 	}
-	return matches, nil
+	return nil
 }
 
-// readTrace reads and opens a trace record.
+// readTrace reads and opens a trace record of the bucket.
 func (s *service) readTrace(ctx context.Context, aead cipher.AEAD, bucket, key string) (*domain.MediaTrace, error) {
 	data, err := s.readSmall(ctx, bucket, key)
 	if err != nil {
 		return nil, err
 	}
+	return openTrace(aead, data, key)
+}
+
+// openTrace opens a sealed trace record, bound to where it is stored.
+func openTrace(aead cipher.AEAD, data []byte, where string) (*domain.MediaTrace, error) {
 	if len(data) < aead.NonceSize()+aead.Overhead() {
 		return nil, errors.New("record too short")
 	}
-	plain, err := aead.Open(nil, data[:aead.NonceSize()], data[aead.NonceSize():], []byte(key))
+	plain, err := aead.Open(nil, data[:aead.NonceSize()], data[aead.NonceSize():], []byte(where))
 	if err != nil {
 		return nil, errors.New("record not sealed by this deployment")
 	}
