@@ -445,7 +445,7 @@ func (s *service) bucketPolicy(ctx context.Context, args Args) (*domain.Policy, 
 	if len(raw) == 0 {
 		return nil, nil
 	}
-	p, err := s.ParseBucketPolicy(ctx, args.Bucket, raw)
+	p, err := s.parseBucketPolicy(args.Bucket, raw, true)
 	if err != nil {
 		return nil, fmt.Errorf("policy: stored bucket policy of %s: %w: %v", args.Bucket, domain.ErrInvalidFormat, err)
 	}
@@ -454,10 +454,15 @@ func (s *service) bucketPolicy(ctx context.Context, args Args) (*domain.Policy, 
 
 // matchStatement reports the first element of the statement that does not
 // match the request, or MismatchNone when the statement applies.
-// principals are checked for bucket policy statements only.
+// principals are checked for bucket policy statements only, which apply
+// to the S3 and Nexo actions only: neither "*" nor NotAction in a bucket
+// policy reaches the admin actions scoped to the bucket.
 func matchStatement(stmt *domain.Statement, req *request, bucketPolicy bool) Mismatch {
 	if bucketPolicy && !principalApplies(stmt, req.identity) {
 		return MismatchPrincipal
+	}
+	if bucketPolicy && !isBucketAction(req.action) {
+		return MismatchAction
 	}
 	switch {
 	case len(stmt.Action) > 0:

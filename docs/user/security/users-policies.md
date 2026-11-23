@@ -186,6 +186,9 @@ of the distributions) without `s3:GetObject`, which downloads the original. A bu
 
 Whoever may read an object (`s3:GetObject`) may stream it too.
 
+A bucket policy governs the `s3:` and `nexo:` actions only: `"Action": "*"` is refused (write `s3:*`), and no
+statement, `NotAction` included, reaches the `admin:` actions on the bucket.
+
 ### Simulator
 
 Before applying a policy, or to understand an `AccessDenied`:

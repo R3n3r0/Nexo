@@ -75,6 +75,12 @@ func (s *service) Validate(_ context.Context, p *domain.Policy) error {
 
 // ParseBucketPolicy implements Service.
 func (s *service) ParseBucketPolicy(_ context.Context, bucket string, raw []byte) (*domain.Policy, error) {
+	return s.parseBucketPolicy(bucket, raw, false)
+}
+
+// parseBucketPolicy is ParseBucketPolicy; stored relaxes the rules that
+// newer versions added for the documents already saved (validateBucketRules).
+func (s *service) parseBucketPolicy(bucket string, raw []byte, stored bool) (*domain.Policy, error) {
 	p, offsets, err := parseDocument(raw, s.opts.maxPolicySize)
 	if err != nil {
 		return nil, err
@@ -83,7 +89,7 @@ func (s *service) ParseBucketPolicy(_ context.Context, bucket string, raw []byte
 		locateStatement(err, offsets, raw)
 		return nil, err
 	}
-	if err := validateBucketRules(bucket, p); err != nil {
+	if err := validateBucketRules(bucket, p, stored); err != nil {
 		locateStatement(err, offsets, raw)
 		return nil, err
 	}
@@ -95,7 +101,7 @@ func (s *service) ValidateBucketPolicy(_ context.Context, bucket string, p *doma
 	if err := validatePolicy(p, s.opts.maxPolicySize); err != nil {
 		return err
 	}
-	return validateBucketRules(bucket, p)
+	return validateBucketRules(bucket, p, false)
 }
 
 // locateStatement adds the position of the offending statement to a

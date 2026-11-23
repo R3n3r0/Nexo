@@ -206,7 +206,10 @@ export function lintPolicy(text: string, options: LintOptions = {}): LocatedErro
           report(p, n, element, problem, sid);
         }
         if (isS3Action(action)) needsResource = true;
-        if (options.kind === 'bucket' && !isS3Action(action)) {
+        if (options.kind === 'bucket' && action === '*') {
+          const message = 'action "*" would match the admin actions too; use s3:* (and nexo:*)';
+          report(ptr(element), n, element, message, sid);
+        } else if (options.kind === 'bucket' && !isS3Action(action)) {
           report(ptr(element), n, element, `action "${action}" is not an S3 action`, sid);
         }
       });

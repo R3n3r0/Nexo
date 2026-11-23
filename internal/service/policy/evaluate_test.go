@@ -328,6 +328,36 @@ func TestEvaluateBucketPolicyProvider(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// TestBucketPolicyAdminActions checks that bucket policy statements apply
+// to the S3 and Nexo actions only: a principal allowed to write the policy
+// of a bucket must not grant itself the admin actions scoped to it.
+func TestBucketPolicyAdminActions(t *testing.T) {
+	ctx := context.Background()
+	provider := policymock.NewBucketPolicyProvider(t)
+	svc := policy.New(policy.Deps{Buckets: provider, Clock: clock.NewFake(testNow)})
+	bob := user("bob")
+	// A document saved before "*" was refused still loads, confined to
+	// the S3 actions.
+	stored := []byte(doc(`{"Effect":"Allow","Principal":{"AWS":["bob"]},"Action":"*","Resource":["arn:aws:s3:::a","arn:aws:s3:::a/*"]}`))
+	provider.EXPECT().GetBucketPolicy(mock.Anything, "a").Return(stored, nil)
+	for _, action := range []policy.Action{policy.ActionAdminSetBucketQuota, policy.ActionAdminManageAccessRules, policy.ActionAdminSetBucketMedia} {
+		d, err := svc.Evaluate(ctx, policy.Args{Identity: bob, Action: action, Bucket: "a"})
+		require.NoError(t, err)
+		assert.False(t, d.Allowed, "%s: %s", action, d.Reason)
+	}
+	d, err := svc.Evaluate(ctx, policy.Args{Identity: bob, Action: policy.ActionGetObject, Bucket: "a", Object: "k"})
+	require.NoError(t, err)
+	assert.True(t, d.Allowed, d.Reason)
+
+	notAction := mustPolicy(t, doc(`{"Effect":"Allow","Principal":"*","NotAction":"s3:DeleteObject","Resource":"arn:aws:s3:::a"}`))
+	d, err = svc.Evaluate(ctx, policy.Args{Identity: bob, Action: policy.ActionAdminSetBucketQuota, Bucket: "a", BucketPolicy: notAction})
+	require.NoError(t, err)
+	assert.False(t, d.Allowed, "NotAction does not reach the admin actions")
+	d, err = svc.Evaluate(ctx, policy.Args{Identity: bob, Action: policy.ActionGetMediaStream, Bucket: "a", BucketPolicy: notAction})
+	require.NoError(t, err)
+	assert.True(t, d.Allowed, "nexo actions remain grantable")
+}
+
 func TestEvaluateErrors(t *testing.T) {
 	ctx := context.Background()
 	svc, _ := newEngine(t)

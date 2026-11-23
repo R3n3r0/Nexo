@@ -101,6 +101,14 @@ func isS3Action(a string) bool {
 	return a == "*" || strings.HasPrefix(la, "s3:") || strings.HasPrefix(la, "nexo:")
 }
 
+// isBucketAction reports whether an action (or action pattern) belongs to
+// the services a bucket policy governs: s3 and nexo. "*" does not, since
+// it matches the admin actions too; bucket policies name s3:* instead.
+func isBucketAction(a string) bool {
+	la := strings.ToLower(a)
+	return strings.HasPrefix(la, "s3:") || strings.HasPrefix(la, "nexo:")
+}
+
 // validResource checks one Resource/NotResource entry: "*" or an S3 ARN
 // (arn:aws:s3:::bucket[/key]) whose variables are well formed.
 func validResource(r string) error {
@@ -246,8 +254,10 @@ func validateStatement(i int, st *domain.Statement, sids map[string]bool) error 
 
 // validateBucketRules checks the rules specific to bucket policies: every
 // statement names a principal, uses S3 actions only and targets the bucket
-// or its objects.
-func validateBucketRules(bucket string, p *domain.Policy) error {
+// or its objects. stored accepts the action "*" of documents saved before
+// it was refused: the evaluation applies their statements to the S3 and
+// Nexo actions only (see matchStatement).
+func validateBucketRules(bucket string, p *domain.Policy, stored bool) error {
 	if bucket == "" || strings.ContainsAny(bucket, "/*?$") {
 		return fmt.Errorf("%w: policy: invalid bucket name %q", domain.ErrInvalidArgument, bucket)
 	}
@@ -259,6 +269,9 @@ func validateBucketRules(bucket string, p *domain.Policy) error {
 		}
 		for name, set := range map[string]domain.StringSet{"Action": st.Action, "NotAction": st.NotAction} {
 			for _, a := range set {
+				if a == "*" && !stored {
+					return stmtError(i, st.SID, name, "action \"*\" would match the admin actions too; use s3:* (and nexo:*)")
+				}
 				if !isS3Action(a) {
 					return stmtError(i, st.SID, name, "action %q is not an S3 action", a)
 				}

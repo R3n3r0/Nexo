@@ -282,7 +282,7 @@ func TestParseBucketPolicy(t *testing.T) {
 	svc, _ := newEngine(t)
 	valid := doc(
 		`{"Effect":"Allow","Principal":"*","Action":"s3:GetObject","Resource":"arn:aws:s3:::photos/*"}`,
-		`{"Effect":"Allow","NotPrincipal":{"AWS":"bob"},"Action":"*","Resource":["arn:aws:s3:::photos","arn:aws:s3:::photos/a/${aws:username}/*"]}`,
+		`{"Effect":"Allow","NotPrincipal":{"AWS":"bob"},"Action":"s3:*","Resource":["arn:aws:s3:::photos","arn:aws:s3:::photos/a/${aws:username}/*"]}`,
 	)
 	p, err := svc.ParseBucketPolicy(ctx, "photos", []byte(valid))
 	require.NoError(t, err)
@@ -294,6 +294,8 @@ func TestParseBucketPolicy(t *testing.T) {
 	}{
 		{"no principal", "photos", doc(`{"Effect":"Allow","Action":"s3:GetObject","Resource":"arn:aws:s3:::photos/*"}`), "must name a Principal"},
 		{"admin action", "photos", doc(`{"Effect":"Allow","Principal":"*","Action":"admin:ServerInfo","Resource":"arn:aws:s3:::photos"}`), "not an S3 action"},
+		{"star action", "photos", doc(`{"Effect":"Allow","Principal":"*","Action":"*","Resource":"arn:aws:s3:::photos"}`), "would match the admin actions"},
+		{"star NotAction", "photos", doc(`{"Effect":"Deny","Principal":"*","NotAction":["s3:GetObject","*"],"Resource":"arn:aws:s3:::photos"}`), "would match the admin actions"},
 		{"admin NotAction", "photos", doc(`{"Effect":"Deny","Principal":"*","NotAction":"admin:*","Resource":"arn:aws:s3:::photos"}`), "not an S3 action"},
 		{"other bucket", "photos", doc(`{"Effect":"Allow","Principal":"*","Action":"s3:GetObject","Resource":"arn:aws:s3:::other/*"}`), "outside bucket photos"},
 		{"bucket prefix is not the bucket", "photos", doc(`{"Effect":"Allow","Principal":"*","Action":"s3:GetObject","Resource":"arn:aws:s3:::photos2/*"}`), "outside bucket"},
