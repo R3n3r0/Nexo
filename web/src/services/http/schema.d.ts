@@ -73,7 +73,7 @@ export interface paths {
         };
         /**
          * Complete the OpenID Connect login of the console
-         * @description The redirect URI registered at the provider (`identity_openid` `redirect_uri`, else the public console URL or the host reached, followed by `/api/v1/auth/openid/callback`). Checks the state against the `nexo_oidc` cookie (single use), exchanges the code with the PKCE verifier, verifies the ID token and its nonce, then sets the `nexo_session` cookie and redirects to the console (`/`). A failure redirects to `/login?error=` with `sso_denied` (refused by the provider, or a user mapping to no policy), `sso_unavailable` or `sso_failed`.
+         * @description The redirect URI registered at the provider (`identity_openid` `redirect_uri`, else the public console URL or the host reached, followed by `/api/v1/auth/openid/callback`). Checks the state against the `nexo_oidc` cookie (single use), exchanges the code with the PKCE verifier, verifies the ID token and its nonce, then sets the `nexo_session` cookie and redirects to the console (`/`). A failure redirects to `/login?error=` with `sso_denied` (refused by the provider, a user mapping to no policy, or a user name bound at its first login to another subject or issuer), `sso_unavailable` or `sso_failed`.
          */
         get: operations["openIDCallback"];
         put?: never;

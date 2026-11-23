@@ -307,7 +307,7 @@ nexoctl admin config set local identity_openid enable=on \
 | `scopes` | `openid,profile,email` | scope del login della console |
 | `claim_name` | `policy` | claim con le policy di Nexo (stringa separata da virgole o array) |
 | `groups_claim` | `groups` | claim con i gruppi |
-| `username_claim` | `preferred_username` | nome dell'utente (poi `email`, poi `sub`) |
+| `username_claim` | `preferred_username` | nome dell'utente (poi `email` se `email_verified` è true, poi `sub`) |
 | `display_name` | `SSO` | etichetta del pulsante nella pagina di login |
 | `redirect_uri` | URL della console + `/api/v1/auth/openid/callback` | il redirect URI registrato nel provider |
 
@@ -316,6 +316,12 @@ La pagina di login mostra **Accedi con <display_name>**: la console esegue l'aut
 `--browser-redirect-url` impostato è `<quell'URL>/api/v1/auth/openid/callback`, altrimenti l'URL della console
 come lo raggiunge il browser. La sessione della console dura quanto la durata di sessione configurata (12 ore),
 non quanto l'ID token.
+
+Il primo login lega il nome utente (`openid:<username>`) all'issuer e al `sub` del suo token: un token
+successivo che nomina lo stesso utente con un altro subject o issuer viene rifiutato (403), così un utente che
+può cambiare il proprio `preferred_username` nel provider non si appropria delle policy, delle condivisioni e
+della home directory di un altro utente. Il principal resta `openid:<username>`. Cambiare provider (un altro
+issuer) rifiuta quindi i nomi già usati: preferisci un `username_claim` che gli utenti non possono modificare.
 
 Le applicazioni scambiano un ID token con credenziali S3 tramite `AssumeRoleWithWebIdentity` (senza firma;
 l'audience del token deve essere `client_id`):

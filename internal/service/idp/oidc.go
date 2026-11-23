@@ -257,10 +257,13 @@ func (s *service) verify(ctx context.Context, cfg *openIDConfig, raw, nonce stri
 	if sub == "" {
 		return Identity{}, fmt.Errorf("%w: idp: the ID token has no subject", domain.ErrAccessDenied)
 	}
-	id := Identity{Provider: ProviderOpenID, Subject: sub, Claims: map[string]any(claims)}
+	iss, _ := claims.GetIssuer()
+	id := Identity{Provider: ProviderOpenID, Subject: sub, Issuer: iss, Claims: map[string]any(claims)}
 	id.Username, _ = claims[cfg.usernameClaim].(string)
 	if id.Username == "" {
-		if email, _ := claims["email"].(string); email != "" {
+		// An address the provider has not verified names nobody: anyone
+		// could claim it.
+		if email, _ := claims["email"].(string); email != "" && verified(claims["email_verified"]) {
 			id.Username = email
 		} else {
 			id.Username = sub
@@ -275,6 +278,18 @@ func (s *service) verify(ctx context.Context, cfg *openIDConfig, raw, nonce stri
 }
 
 var errUnknownKey = errors.New("the token is signed with an unknown key")
+
+// verified reads the email_verified claim: a boolean, or the string
+// "true" some providers send.
+func verified(v any) bool {
+	switch t := v.(type) {
+	case bool:
+		return t
+	case string:
+		return strings.EqualFold(t, "true")
+	}
+	return false
+}
 
 // stringsClaim reads a claim holding names: an array of strings or a
 // comma separated string.

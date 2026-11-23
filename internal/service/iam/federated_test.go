@@ -71,3 +71,52 @@ func TestAssumeFederated(t *testing.T) {
 	_, _, err = svc.LookupCredentials(ctx, creds.AccessKey)
 	require.ErrorIs(t, err, domain.ErrAccessDenied)
 }
+
+// TestAssumeFederatedBindsTheSubject: an OpenID Connect user name is bound
+// to the issuer and subject that first used it, and refused to any other
+// (regression: a provider letting users choose their preferred_username
+// handed another user's principal, with its policies and shares, to
+// whoever claimed the name). The principal name itself does not change.
+func TestAssumeFederatedBindsTheSubject(t *testing.T) {
+	ctx := context.Background()
+	store := iam.NewMemoryStore()
+	svc, _ := newIAM(t, store)
+	in := iam.FederatedInput{Provider: "openid", Issuer: "https://idp.example.com", Subject: "00u1", Username: "bob", PolicyNames: []string{"readonly"}}
+
+	creds, err := svc.AssumeFederated(ctx, in)
+	require.NoError(t, err)
+	_, id, err := svc.LookupCredentials(ctx, creds.AccessKey)
+	require.NoError(t, err)
+	assert.Equal(t, "openid:bob", id.Parent)
+	_, err = svc.AssumeFederated(ctx, in)
+	require.NoError(t, err, "the same subject logs in again")
+
+	other := in
+	other.Subject = "00u2"
+	_, err = svc.AssumeFederated(ctx, other)
+	require.ErrorIs(t, err, domain.ErrAccessDenied)
+	other = in
+	other.Issuer = "https://evil.example.com"
+	_, err = svc.AssumeFederated(ctx, other)
+	require.ErrorIs(t, err, domain.ErrAccessDenied, "the same subject at another issuer")
+
+	// The binding is persisted: a node loading the store refuses too.
+	reloaded, _ := newIAM(t, store)
+	other = in
+	other.Subject = "00u2"
+	_, err = reloaded.AssumeFederated(ctx, other)
+	require.ErrorIs(t, err, domain.ErrAccessDenied)
+
+	// A user mapping to no policy binds nothing.
+	_, err = svc.AssumeFederated(ctx, iam.FederatedInput{Provider: "openid", Issuer: in.Issuer, Subject: "00u9", Username: "carol"})
+	require.ErrorIs(t, err, domain.ErrAccessDenied)
+	_, err = svc.AssumeFederated(ctx, iam.FederatedInput{Provider: "openid", Issuer: in.Issuer, Subject: "00u3", Username: "carol", PolicyNames: []string{"readonly"}})
+	require.NoError(t, err)
+
+	// Without an issuer (LDAP: the directory names one entry) nothing is
+	// bound.
+	for _, dn := range []string{"uid=dave,ou=a", "uid=dave,ou=b"} {
+		_, err = svc.AssumeFederated(ctx, iam.FederatedInput{Provider: "ldap", Subject: dn, Username: "dave", PolicyNames: []string{"readonly"}})
+		require.NoError(t, err)
+	}
+}

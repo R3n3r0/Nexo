@@ -157,8 +157,8 @@ paths:
         Checks the state against the `nexo_oidc` cookie (single use), exchanges the code with
         the PKCE verifier, verifies the ID token and its nonce, then sets the `nexo_session`
         cookie and redirects to the console (`/`). A failure redirects to `/login?error=` with
-        `sso_denied` (refused by the provider, or a user mapping to no policy),
-        `sso_unavailable` or `sso_failed`.
+        `sso_denied` (refused by the provider, a user mapping to no policy, or a user name
+        bound at its first login to another subject or issuer), `sso_unavailable` or `sso_failed`.
       security: []
       x-nexo-actions: []
       parameters:

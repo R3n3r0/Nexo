@@ -48,10 +48,27 @@ func TestWebIdentity(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, idp.ProviderOpenID, id.Provider)
 	assert.Equal(t, "00u1", id.Subject)
+	assert.Equal(t, p.URL, id.Issuer)
 	assert.Equal(t, "ann", id.Username)
 	assert.Equal(t, []string{"analysts", "ops"}, id.Groups)
 	assert.Equal(t, []string{"readonly", "diagnostics"}, id.PolicyNames)
 	assert.False(t, id.Expiry.IsZero())
+
+	// The email names the user only once the provider verified it
+	// (regression: an unverified address let anyone claim another user's
+	// name); otherwise the subject does.
+	for _, tt := range []struct {
+		verified any
+		want     string
+	}{{true, "bob@example.com"}, {"true", "bob@example.com"}, {false, "00u3"}, {"false", "00u3"}, {nil, "00u3"}} {
+		claims := map[string]any{"sub": "00u3", "email": "bob@example.com"}
+		if tt.verified != nil {
+			claims["email_verified"] = tt.verified
+		}
+		id, err := svc.WebIdentity(ctx, p.Token(claims))
+		require.NoError(t, err)
+		assert.Equal(t, tt.want, id.Username, "email_verified=%v", tt.verified)
+	}
 
 	for name, token := range map[string]string{
 		"wrong audience": p.Token(map[string]any{"sub": "x", "aud": "other"}),
@@ -82,7 +99,7 @@ func tamper(token string) string {
 func TestAuthorizationCodeFlow(t *testing.T) {
 	ctx := context.Background()
 	p := testutil.NewFakeOIDC(t)
-	p.SetUser(map[string]any{"sub": "00u2", "email": "bob@example.com", "groups": "admins"})
+	p.SetUser(map[string]any{"sub": "00u2", "email": "bob@example.com", "email_verified": true, "groups": "admins"})
 	svc, _ := newIDP(t, map[string]config.KV{"identity_openid": oidcConfig(p)})
 
 	verifier := "verifier-0123456789-0123456789-0123456789"

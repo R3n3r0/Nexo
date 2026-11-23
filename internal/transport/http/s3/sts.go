@@ -287,7 +287,7 @@ func (h *stsRoutes) federate(r *http.Request, params url.Values, id idp.Identity
 		return nil, "", err
 	}
 	in := iam.FederatedInput{
-		Provider: id.Provider, Subject: id.Subject, Username: id.Username, Groups: id.Groups, PolicyNames: id.PolicyNames,
+		Provider: id.Provider, Subject: id.Subject, Issuer: id.Issuer, Username: id.Username, Groups: id.Groups, PolicyNames: id.PolicyNames,
 		Claims: id.Claims, Policy: p, Duration: d, NotAfter: id.Expiry, RoleSessionName: params.Get("RoleSessionName"),
 	}
 	creds, err := h.deps.IAM.AssumeFederated(r.Context(), in)

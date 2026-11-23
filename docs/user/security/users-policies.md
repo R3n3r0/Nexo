@@ -308,7 +308,7 @@ nexoctl admin config set local identity_openid enable=on \
 | `scopes` | `openid,profile,email` | scopes of the console login |
 | `claim_name` | `policy` | claim listing Nexo policies (comma-separated string or array) |
 | `groups_claim` | `groups` | claim listing the groups |
-| `username_claim` | `preferred_username` | name of the user (then `email`, then `sub`) |
+| `username_claim` | `preferred_username` | name of the user (then `email` when `email_verified` is true, then `sub`) |
 | `display_name` | `SSO` | label of the button on the login page |
 | `redirect_uri` | console URL + `/api/v1/auth/openid/callback` | the redirect URI registered at the provider |
 
@@ -317,6 +317,12 @@ The login page shows **Sign in with <display_name>**: the console runs the autho
 `--browser-redirect-url` set it is `<that URL>/api/v1/auth/openid/callback`, otherwise the URL of the console as
 the browser reaches it. The console session lasts the configured session lifetime (12 hours), not the lifetime of
 the ID token.
+
+The first login binds the user name (`openid:<username>`) to the issuer and the `sub` of its token: a later
+token naming the same user with another subject or issuer is refused (403), so a user who can change their
+`preferred_username` at the provider cannot take over another user's policies, shares and home directory.
+The principal stays `openid:<username>`. Changing provider (another issuer) therefore refuses the names
+already used: prefer a `username_claim` the users cannot edit.
 
 Applications trade an ID token for S3 credentials with `AssumeRoleWithWebIdentity` (no signature needed; the
 token audience must be `client_id`):

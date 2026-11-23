@@ -61,7 +61,9 @@ type Providers struct {
 type Identity struct {
 	Provider string
 	// Subject is the stable identifier at the provider (sub, the DN).
-	Subject  string
+	Subject string
+	// Issuer is the issuer of the ID token (empty for LDAP).
+	Issuer   string
 	Username string
 	Groups   []string
 	// PolicyNames are the policies the provider assigns (the policy claim).

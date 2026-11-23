@@ -67,7 +67,7 @@ func (s *service) LoginOpenID(ctx context.Context, in OpenIDLoginInput) (*Sessio
 func (s *service) federated(ctx context.Context, id idp.Identity, now time.Time) (*Session, error) {
 	duration := min(max(s.ttl, minFederatedDuration), maxFederatedDuration)
 	creds, err := s.deps.IAM.AssumeFederated(ctx, iam.FederatedInput{
-		Provider: id.Provider, Subject: id.Subject, Username: id.Username,
+		Provider: id.Provider, Subject: id.Subject, Issuer: id.Issuer, Username: id.Username,
 		Groups: id.Groups, PolicyNames: id.PolicyNames, Claims: id.Claims,
 		Duration: duration, RoleSessionName: "console",
 	})
