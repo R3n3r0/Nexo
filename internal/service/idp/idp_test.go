@@ -153,6 +153,7 @@ func TestLDAP(t *testing.T) {
 	d := testutil.NewFakeLDAP(t)
 	d.AddUser("carol", "carol-pw", "analysts", "ops")
 	d.AddUser("dave", "dave-pw")
+	d.AddUser("Erin", "erin-pw", "ops")
 	svc, clk := newIDP(t, map[string]config.KV{"identity_ldap": ldapConfig(d)})
 
 	prov, err := svc.Providers(ctx)
@@ -168,6 +169,16 @@ func TestLDAP(t *testing.T) {
 	id, err = svc.LDAP(ctx, idp.LDAPInput{Username: "dave", Password: "dave-pw"})
 	require.NoError(t, err)
 	assert.Empty(t, id.Groups)
+
+	// The name is the uid of the entry, whatever the casing typed
+	// (regression: "Carol" and "carol" were two principals).
+	for typed, want := range map[string]string{"Carol": "carol", " CAROL ": "carol", "erin": "Erin", "ERIN": "Erin"} {
+		id, err = svc.LDAP(ctx, idp.LDAPInput{Username: typed, Password: map[string]string{"carol": "carol-pw", "Erin": "erin-pw"}[want]})
+		require.NoError(t, err, typed)
+		assert.Equal(t, want, id.Username, typed)
+		assert.Equal(t, want, id.Claims["ldapUser"], typed)
+		assert.Contains(t, id.Groups, "ops", typed)
+	}
 
 	for _, c := range [][2]string{{"carol", "wrong"}, {"nobody", "x"}, {"carol", ""}, {"", "x"}, {"*", "carol-pw"}} {
 		_, err := svc.LDAP(ctx, idp.LDAPInput{Username: c[0], Password: c[1]})

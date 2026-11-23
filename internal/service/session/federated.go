@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/r3n3r0/nexo/internal/domain"
@@ -18,8 +19,12 @@ const (
 )
 
 // ldapThrottleKey is the throttled "access key" of an LDAP login: no
-// access key contains ':', so it never shares a counter with one.
-func ldapThrottleKey(username string) string { return idp.ProviderLDAP + ":" + username }
+// access key contains ':', so it never shares a counter with one. The
+// directory compares names case-insensitively, so the casings of a name
+// share one counter.
+func ldapThrottleKey(username string) string {
+	return idp.ProviderLDAP + ":" + strings.ToLower(strings.TrimSpace(username))
+}
 
 // LoginLDAP implements Service.
 func (s *service) LoginLDAP(ctx context.Context, in LDAPLoginInput) (*Session, error) {

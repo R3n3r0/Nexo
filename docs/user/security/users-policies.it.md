@@ -349,7 +349,9 @@ chiaro, solo per i test. Nexo si autentica con l'account di lookup, cerca l'uten
 (`%s` è lo username con escape; deve corrispondere esattamente una voce), si autentica come l'utente per
 verificare la password, poi elenca i suoi gruppi con `group_search_filter` (`%d` è il DN dell'utente, `%s` lo
 username), nominati da `group_name_attribute` (default `cn`). Per Active Directory usa `(sAMAccountName=%s)` e
-`(&(objectClass=group)(member=%d))`. Cinque tentativi falliti di un client in un minuto bloccano quel client su quello username per
+`(&(objectClass=group)(member=%d))`. Il nome utente è il valore dell'attributo del filtro come lo memorizza la directory
+(`Alice` e `alice` sono lo stesso `ldap:<nome>`), oppure il nome digitato in minuscolo quando il filtro confronta
+più attributi. Cinque tentativi falliti di un client in un minuto bloccano quel client su quello username per
 un minuto; gli altri client possono ancora accedere con esso.
 
 La pagina di login della console offre allora **Directory (LDAP)**. Le applicazioni usano

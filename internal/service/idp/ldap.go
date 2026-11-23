@@ -91,8 +91,13 @@ func (s *service) ldapLogin(ctx context.Context, cfg *ldapConfig, username, pass
 		return Identity{}, err
 	}
 	filter := strings.ReplaceAll(cfg.userFilter, "%s", ldap.EscapeFilter(username))
+	attrs := []string{"dn"}
+	nameAttr := usernameAttribute(cfg.userFilter)
+	if nameAttr != "" {
+		attrs = append(attrs, nameAttr)
+	}
 	res, err := conn.Search(ldap.NewSearchRequest(cfg.userBase, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 2, int(ldapTimeout.Seconds()), false,
-		filter, []string{"dn"}, nil))
+		filter, attrs, nil))
 	if err != nil && !ldap.IsErrorWithCode(err, ldap.LDAPResultSizeLimitExceeded) {
 		return Identity{}, fmt.Errorf("%w: idp: LDAP user search: %w", domain.ErrServiceUnavailable, err)
 	}
@@ -101,6 +106,7 @@ func (s *service) ldapLogin(ctx context.Context, cfg *ldapConfig, username, pass
 		return Identity{}, fmt.Errorf("%w: idp: invalid LDAP credentials", domain.ErrAccessDenied)
 	}
 	dn := res.Entries[0].DN
+	username = canonicalUsername(res.Entries[0], nameAttr, username)
 	if err := conn.Bind(dn, password); err != nil {
 		if ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials) {
 			return Identity{}, fmt.Errorf("%w: idp: invalid LDAP credentials", domain.ErrAccessDenied)
@@ -113,6 +119,56 @@ func (s *service) ldapLogin(ctx context.Context, cfg *ldapConfig, username, pass
 	}
 	return Identity{Provider: ProviderLDAP, Subject: dn, Username: username, Groups: groups,
 		Claims: map[string]any{"ldapUser": username, "ldapUserDN": dn, "ldapGroups": groups}}, nil
+}
+
+// usernameAttribute returns the attribute a user filter compares with the
+// username ("(uid=%s)", "(sAMAccountName=%s)"), "" when the filter
+// compares several attributes (or none).
+func usernameAttribute(filter string) string {
+	attr := ""
+	for rest := filter; ; {
+		i := strings.Index(rest, "=%s)")
+		if i < 0 {
+			return attr
+		}
+		a := rest[strings.LastIndexByte(rest[:i], '(')+1 : i]
+		if !validAttributeName(a) || (attr != "" && !strings.EqualFold(a, attr)) {
+			return ""
+		}
+		if attr == "" {
+			attr = a
+		}
+		rest = rest[i+len("=%s)"):]
+	}
+}
+
+// validAttributeName reports an LDAP attribute description (RFC 4512
+// descr: a letter, then letters, digits and hyphens).
+func validAttributeName(a string) bool {
+	for i, c := range a {
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z':
+		case i > 0 && (c >= '0' && c <= '9' || c == '-'):
+		default:
+			return false
+		}
+	}
+	return a != ""
+}
+
+// canonicalUsername is the name of the user as the directory writes it:
+// the value of the attribute the user filter matched (directories compare
+// uid and sAMAccountName case-insensitively), else the typed name in lower
+// case, so that "Alice" and "alice" are one principal (ldap:<name>).
+func canonicalUsername(entry *ldap.Entry, attr, typed string) string {
+	if attr != "" {
+		for _, v := range entry.GetEqualFoldAttributeValues(attr) {
+			if strings.EqualFold(v, typed) {
+				return v
+			}
+		}
+	}
+	return strings.ToLower(typed)
 }
 
 // lookupBind binds with the lookup account (anonymous when none is set).
