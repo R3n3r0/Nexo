@@ -72,6 +72,10 @@ func requestParams() map[string]string {
 // requested with x-amz-tagging (s3:RequestObjectTag/<key>, sorted
 // s3:RequestObjectTagKeys; a malformed value gives no tag key, the
 // operation rejects it), the authentication type and the signature age.
+// A repeated header gives its first value only, the one the operations
+// read (http.Header.Get): with every value, a condition could decide on a
+// value the operation then ignores (a second x-amz-server-side-encryption
+// satisfying a StringNotEquals deny while the first is used).
 // aws:username, aws:userid and the other identity keys are added by the
 // engine (Args.Conditions). The result is a new map.
 func RequestConditions(r Request) map[string][]string {
@@ -103,7 +107,7 @@ func RequestConditions(r Request) map[string][]string {
 		if !strings.HasPrefix(lname, headerAmzPrefix) || strings.HasPrefix(lname, headerMetaPrefix) || lname == headerToken || len(values) == 0 {
 			continue
 		}
-		conds["s3:"+lname] = append([]string(nil), values...)
+		conds["s3:"+lname] = []string{values[0]}
 		if lname == HeaderTagging {
 			tagging = values[0]
 		}
@@ -134,7 +138,7 @@ func RequestConditions(r Request) map[string][]string {
 		if lname == "" || len(values) == 0 || secretHeader(lname) {
 			continue
 		}
-		conds[KeyHeaderPrefix+lname] = append([]string(nil), values...)
+		conds[KeyHeaderPrefix+lname] = []string{values[0]}
 	}
 	return conds
 }
