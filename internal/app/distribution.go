@@ -2,8 +2,10 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"fmt"
 	"log/slog"
 	"net"
@@ -500,17 +502,41 @@ func (a acmeDomains) ACMEDomains(ctx context.Context) ([]certs.ManagedDomains, e
 		if d.TLS.Certificate != distribution.CertificateAuto {
 			continue
 		}
-		out = append(out, certs.ManagedDomains{ID: acmeCertificateID(d.ID), Domains: d.Aliases, Challenge: d.TLS.Challenge, DNSProvider: d.TLS.DNSProvider,
-			Disabled: !d.Enabled})
+		m := certs.ManagedDomains{ID: acmeCertificateID(d.ID), Domains: d.Aliases, Challenge: d.TLS.Challenge, DNSProvider: d.TLS.DNSProvider,
+			Disabled: !d.Enabled}
+		if legacy := legacyACMECertificateID(d.ID); legacy != m.ID {
+			m.LegacyID = legacy
+		}
+		out = append(out, m)
 	}
 	return out, nil
 }
 
-// acmeCertificateID is the id of the ACME certificate of a distribution.
+// maxCertificateID is the length limit of a certificate id.
+const maxCertificateID = 64
+
+// acmeCertificateID is the id of the ACME certificate of a distribution:
+// "acme-<id>" when that is a certificate id as it is; otherwise (an id
+// ending in '-', '.' or '_', or too long) its start followed by a hash of
+// the whole id, so that two distributions never share a certificate.
 func acmeCertificateID(distributionID string) string {
 	id := "acme-" + distributionID
-	if len(id) > 64 {
-		id = id[:64]
+	if len(id) <= maxCertificateID && strings.TrimRight(id, "-._") == id {
+		return id
+	}
+	sum := sha256.Sum256([]byte(distributionID))
+	suffix := "-" + hex.EncodeToString(sum[:8])
+	return strings.TrimRight(id[:min(len(id), maxCertificateID-len(suffix))], "-._") + suffix
+}
+
+// legacyACMECertificateID is the id earlier versions gave the ACME
+// certificate of a distribution (cut and trimmed: two distributions could
+// share it); the certificate stored under it is moved to
+// acmeCertificateID instead of ordered again.
+func legacyACMECertificateID(distributionID string) string {
+	id := "acme-" + distributionID
+	if len(id) > maxCertificateID {
+		id = id[:maxCertificateID]
 	}
 	return strings.TrimRight(id, "-._")
 }

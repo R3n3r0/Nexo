@@ -122,8 +122,12 @@ type UploadInput struct {
 // ManagedDomains are the DNS names of one ACME certificate.
 type ManagedDomains struct {
 	// ID is the id of the certificate ("acme-<distribution>").
-	ID      string
-	Domains []string
+	ID string
+	// LegacyID is the id an earlier version gave the certificate, when it
+	// differs: a certificate stored under it for the same domains is
+	// moved to ID instead of ordered again.
+	LegacyID string
+	Domains  []string
 	// Challenge is the challenge of the order: "" for the challenge of
 	// the deployment (WithChallenge), ChallengeHTTP01,
 	// ChallengeTLSALPN01 or ChallengeDNS01 (the wildcard names are

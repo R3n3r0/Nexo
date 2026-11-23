@@ -243,6 +243,9 @@ per una CA ACME privata. I certificati sono salvati cifrati nel deployment, dist
 presentati per SNI; in cluster il rinnovo è eseguito da un solo nodo. `nexoctl dist cert list` mostra stato e
 scadenza; la metrica `nexo_tls_certificate_expiry_seconds{certificate}` alimenta gli alert. `--challenge`
 sceglie la challenge di una distribuzione (`http-01`, `tls-alpn-01`, `dns-01`) al posto di quella del server.
+Il certificato ACME si chiama `acme-<distribuzione>`; per un id di distribuzione che termina con `-`, `.` o `_`,
+o più lungo di 59 caratteri, il nome è l'inizio dell'id seguito da un hash dell'id intero (un certificato di una
+versione precedente salvato con il nome accorciato vi è spostato, non richiesto di nuovo).
 Una distribuzione disabilitata conserva il suo certificato (non presentato, non rinnovato; rinnovato se serve
 appena la distribuzione torna abilitata); il certificato è eliminato solo quando la distribuzione è eliminata
 o non usa più `--auto`.
