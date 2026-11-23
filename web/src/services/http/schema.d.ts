@@ -2084,7 +2084,7 @@ export interface paths {
         put?: never;
         /**
          * Create a managed, revocable share link
-         * @description Signed by a dedicated service account (docs/09 §9.1); the caller needs the shared action (s3:GetObject or s3:PutObject).
+         * @description Signed by a dedicated service account (docs/09 §9.1); the caller needs the shared action (s3:GetObject or s3:PutObject). A federated session (OpenID Connect, LDAP) has no IAM user to own the service account and is refused with 403 access_denied; it can sign raw presigned URLs (POST /presign).
          */
         post: operations["createShare"];
         /** Revoke every share link of an owner (the caller by default) */

@@ -947,6 +947,10 @@
     }
   },
   "shareDialog": {
+    "federated": {
+      "hint": "Accesso tramite single sign-on o LDAP: i link di condivisione gestiti richiedono un utente Nexo, quindi questa sessione crea solo link prefirmati diretti.",
+      "prefix": "Accesso tramite single sign-on o LDAP: una cartella si condivide solo con un link gestito, che richiede un utente Nexo."
+    },
     "title": "Condividi {{name}}",
     "formLabel": "Impostazioni di condivisione",
     "version": "Versione {{version}}",

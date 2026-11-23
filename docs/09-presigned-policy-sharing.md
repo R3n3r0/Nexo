@@ -35,7 +35,9 @@ A SigV4 presigned URL cannot, by its nature, be revoked individually. Nexo there
 1. **Managed share links** (console and CLI): every share is signed with a **dedicated service account**
    (`share-<id>`, child of the user, inline policy limited to that object/prefix and to the requested actions only,
    expiry equal to the link's). Revoking the link = deleting that service account → immediate effect on the whole
-   cluster.
+   cluster. A federated identity (OpenID Connect, LDAP: parent `openid:<name>`/`ldap:<name>`) has no IAM user to
+   own that service account, and its policies live in its temporary credentials only: the share service refuses
+   it up front (403), and the console offers it raw presigned URLs of objects only.
 2. A list of the active shares per user/bucket (`nexoctl share list`, "Shares" page in the dashboard), with creator,
    object, permissions, expiry, revocation.
 3. Bulk revocation: disabling the user or rotating their keys invalidates all their links. Rotating the secret from

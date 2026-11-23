@@ -2359,7 +2359,10 @@ paths:
       tags: [shares]
       operationId: createShare
       summary: Create a managed, revocable share link
-      description: Signed by a dedicated service account (docs/09 §9.1); the caller needs the shared action (s3:GetObject or s3:PutObject).
+      description: >-
+        Signed by a dedicated service account (docs/09 §9.1); the caller needs the shared action (s3:GetObject or
+        s3:PutObject). A federated session (OpenID Connect, LDAP) has no IAM user to own the service account and is
+        refused with 403 access_denied; it can sign raw presigned URLs (POST /presign).
       x-nexo-actions: ["s3:GetObject", "s3:PutObject"]
       x-nexo-authorized-by: service
       requestBody:

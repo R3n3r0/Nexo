@@ -34,6 +34,11 @@ type federatedRecord struct {
 // identity.
 func FederatedParent(provider, username string) string { return provider + ":" + username }
 
+// IsFederatedParent reports whether user is the parent of federated
+// credentials (FederatedParent): no IAM user has such a name, so it can
+// own no service account.
+func IsFederatedParent(user string) bool { return strings.Contains(user, ":") }
+
 // AssumeFederated implements Service.
 func (s *service) AssumeFederated(ctx context.Context, in FederatedInput) (*domain.Credentials, error) {
 	switch {

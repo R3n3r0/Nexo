@@ -240,6 +240,56 @@ describe('ShareDialog (TD-U-10)', () => {
     expect(create).toHaveBeenCalledWith(expect.objectContaining({ key: 'docs/', prefix: true }));
   });
 
+  // Regression: a federated session (OpenID Connect, LDAP) has no IAM user
+  // to own the service account of a managed link, so the server refuses
+  // it; the dialog offers raw presigned links of objects only.
+  describe('in a federated session', () => {
+    async function federatedServices() {
+      const services = createMockServices({
+        initialAccessKey: 'nexoadmin',
+        authProviders: { ldap: true },
+        ldapAccounts: { carol: 'carol-pw' },
+      });
+      await services.session.loginLDAP('carol', 'carol-pw');
+      return services;
+    }
+
+    it('signs a raw presigned link instead of a managed one', async () => {
+      const user = userEvent.setup();
+      const { services } = renderDialog(
+        { objectKey: 'clips/intro.mp4' },
+        await federatedServices(),
+      );
+      const presign = vi.spyOn(services.shares, 'presign');
+      const create = vi.spyOn(services.shares, 'create');
+      expect(await screen.findByRole('status')).toHaveTextContent(/raw presigned links only/);
+      const raw = screen.getByRole('switch', { name: /Raw presigned link/ });
+      expect(raw).toBeChecked();
+      expect(raw).toBeDisabled();
+      // A stream is served by a managed link only.
+      expect(screen.queryByRole('switch', { name: /Stream as a video/ })).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Create link' }));
+      await waitFor(() => {
+        expect(presign).toHaveBeenCalledWith(
+          expect.objectContaining({ method: 'GET', bucket: 'media', key: 'clips/intro.mp4' }),
+        );
+      });
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it('cannot share a folder', async () => {
+      const { services } = renderDialog(
+        { objectKey: undefined, prefix: 'docs/' },
+        await federatedServices(),
+      );
+      const create = vi.spyOn(services.shares, 'create');
+      expect(await screen.findByRole('status')).toHaveTextContent(/a folder can only be shared/);
+      const form = screen.getByRole('form', { name: 'Share settings' });
+      expect(within(form).getByRole('button', { name: 'Create link' })).toBeDisabled();
+      expect(create).not.toHaveBeenCalled();
+    });
+  });
+
   // Regression (D-SHR-01): the dialog showed the ListObjectsV2 URL of the
   // prefix, an XML listing that downloads nothing; the objects are handed
   // out one link each, all revoked with the share.

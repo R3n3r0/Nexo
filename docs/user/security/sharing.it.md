@@ -44,6 +44,10 @@ revoca i suoi link gestiti in modo definitivo: riabilitarlo non li ripristina. L
 console offre lo stesso flusso (**Condividi** su un oggetto o una cartella, con QR code) e la pagina
 **Condivisioni** per vedere e revocare i link.
 
+Un utente federato (login OpenID Connect o LDAP) non ha un utente Nexo a cui intestare il service account di
+un link: la creazione di un link gestito è rifiutata (403) e la console gli offre solo URL prefirmati
+diretti degli oggetti.
+
 ## Link di upload
 
 ```console

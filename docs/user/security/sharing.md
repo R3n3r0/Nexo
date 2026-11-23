@@ -44,6 +44,9 @@ revokes its managed links for good: enabling it again does not bring them back.
 The console offers the same flow (**Share** on an object or a folder, with a QR code) and the **Shares**
 page to see and revoke the links.
 
+A federated user (OpenID Connect or LDAP login) has no Nexo user to own the service account of a link: the
+creation of a managed link is refused (403), and the console offers it raw presigned URLs of objects only.
+
 ## Upload links
 
 ```console

@@ -33,6 +33,8 @@ func TestAssumeFederated(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "openid:ann@example.com", id.Parent)
 	assert.Equal(t, "openid:ann@example.com", id.EffectiveUser())
+	assert.True(t, iam.IsFederatedParent(id.EffectiveUser()))
+	assert.False(t, iam.IsFederatedParent("ann"))
 	assert.False(t, id.IsRoot)
 	assert.Equal(t, []string{"analysts", "ops"}, id.Groups, "only the existing groups")
 	assert.Equal(t, []string{"consoleAdmin", "diagnostics", "readonly"}, id.PolicyNames)

@@ -140,6 +140,12 @@ func (s *service) Create(ctx context.Context, in CreateInput) (*Share, error) {
 	if owner.IsAnonymous || owner.AccessKey == "" {
 		return nil, fmt.Errorf("%w: share: anonymous callers cannot share", domain.ErrAccessDenied)
 	}
+	// A link is signed by a service account of its owner, and a federated
+	// (OpenID Connect, LDAP) identity has no IAM user to own one: its
+	// policies live in its temporary credentials only.
+	if iam.IsFederatedParent(owner.EffectiveUser()) {
+		return nil, fmt.Errorf("%w: share: a federated (OpenID Connect or LDAP) session cannot create managed share links; use a presigned URL", domain.ErrAccessDenied)
+	}
 	if err := validateTarget(in); err != nil {
 		return nil, err
 	}
