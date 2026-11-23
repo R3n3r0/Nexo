@@ -267,16 +267,16 @@ func (l *loader) applyEnv(cfg *Static) error {
 		}
 	}
 	var err error
-	if cfg.RootUser, err = l.secret(EnvRootUser, cfg.RootUser); err != nil {
+	if cfg.RootUser, err = l.secret(cfg, EnvRootUser, cfg.RootUser); err != nil {
 		return err
 	}
-	if cfg.RootPassword, err = l.secret(EnvRootPassword, cfg.RootPassword); err != nil {
+	if cfg.RootPassword, err = l.secret(cfg, EnvRootPassword, cfg.RootPassword); err != nil {
 		return err
 	}
-	if cfg.KMSSecretKey, err = l.secret(EnvKMSSecretKey, cfg.KMSSecretKey); err != nil {
+	if cfg.KMSSecretKey, err = l.secret(cfg, EnvKMSSecretKey, cfg.KMSSecretKey); err != nil {
 		return err
 	}
-	previous, err := l.secret(EnvKMSSecretKeyPrev, "")
+	previous, err := l.secret(cfg, EnvKMSSecretKeyPrev, "")
 	if err != nil {
 		return err
 	}
@@ -300,13 +300,14 @@ func (l *loader) applyEnv(cfg *Static) error {
 // KEY_FILE wins over KEY so that Docker secrets override a stale value.
 //
 // The content of a file is trimmed (the newline of an editor, of echo or of
-// a Kubernetes Secret), the value of KEY is not; a value of KEY that starts
-// or ends with whitespace is refused instead of trimmed. Moved to a file the
-// same value would give another secret, and a root password that changes
-// locks the nodes out of their data (wrong key): refusing it keeps the
-// secret of every deployment that starts the same in both forms, and never
-// changes the one of an existing deployment behind its back.
-func (l *loader) secret(key, current string) (string, error) {
+// a Kubernetes Secret), the value of KEY is not. A value of KEY that starts
+// or ends with whitespace is kept as it is, with a warning in
+// cfg.Warnings: moved to a file the same value would give another secret,
+// and a root password that changes locks the nodes out of their data
+// (wrong key). Neither trimming nor refusing it is safe for a deployment
+// that already holds data with such a secret: the first changes the key
+// behind its back, the second stops it from starting.
+func (l *loader) secret(cfg *Static, key, current string) (string, error) {
 	value := current
 	if v, ok := l.env(key); ok {
 		value = v
@@ -319,7 +320,7 @@ func (l *loader) secret(key, current string) (string, error) {
 		return strings.TrimSpace(string(data)), nil
 	}
 	if v, ok := l.env(key); ok && v != strings.TrimSpace(v) {
-		return "", fmt.Errorf("%s starts or ends with whitespace, which %s%s would trim: remove it from the variable", key, key, FileSuffix)
+		cfg.Warnings = append(cfg.Warnings, fmt.Sprintf("%s starts or ends with whitespace, which %s%s would trim: the value is used as it is, keep it the same if you move it to a file", key, key, FileSuffix))
 	}
 	return value, nil
 }

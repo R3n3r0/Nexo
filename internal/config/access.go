@@ -129,7 +129,7 @@ func (l *loader) applySecrets(cfg *Static) error {
 		if base == EnvSecretPrefix {
 			continue
 		}
-		value, err := l.secret(base, "")
+		value, err := l.secret(cfg, base, "")
 		if err != nil {
 			return err
 		}

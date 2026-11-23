@@ -351,7 +351,8 @@ published: the baseline of the upgrade tests is the M7 commit (`f70cc7a`, built 
 - Deployment: the Helm chart refuses to render a generated root password when it cannot read the cluster (Argo CD,
   `helm template`); the operator refuses a root password change of an initialised cluster instead of restarting
   every pod, and reads Secrets from the API server instead of caching those of the whole cluster; the third-party
-  GitHub Actions are pinned to commit SHAs; a secret variable with surrounding whitespace stops the startup.
+  GitHub Actions are pinned to commit SHAs; a secret variable with surrounding whitespace logs a warning at
+  startup (the `_FILE` form is trimmed, the variable is not).
 - Console: Retry of an upload whose multipart upload is gone starts a new one, and the browse routes keep the `.`
   and `..` segments of object keys.
 

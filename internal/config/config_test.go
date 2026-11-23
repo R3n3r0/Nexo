@@ -192,18 +192,20 @@ func TestLoadSecretsFromFiles(t *testing.T) {
 
 // TestLoadSecretWhitespace: a file is trimmed, the variable is not, so a
 // variable with surrounding whitespace (which would become another secret
-// once moved to a file) is refused, without the value in the message; the
-// file wins over such a variable.
+// once moved to a file) is kept as it is with a warning, without the value
+// in it; the file wins over such a variable.
 //
 // covers: S-IAM-01, S-OPS-13
 func TestLoadSecretWhitespace(t *testing.T) {
 	for _, v := range []string{"supersecret123 ", " supersecret123", "supersecret123\n", "\tsupersecret123"} {
 		env := map[string]string{config.EnvRootUser: "admin", config.EnvRootPassword: v}
 		l := config.NewLoader(config.WithEnv(envOf(env)), config.WithReadFile(filesOf(nil)))
-		_, err := l.Load(context.Background(), config.Input{Args: []string{"/data"}})
-		require.Error(t, err, "%q", v)
-		assert.Contains(t, err.Error(), "NEXO_ROOT_PASSWORD starts or ends with whitespace")
-		assert.NotContains(t, err.Error(), "supersecret123")
+		cfg, err := l.Load(context.Background(), config.Input{Args: []string{"/data"}})
+		require.NoError(t, err, "%q", v)
+		assert.Equal(t, v, cfg.RootPassword, "the variable is never trimmed")
+		require.Len(t, cfg.Warnings, 1)
+		assert.Contains(t, cfg.Warnings[0], "NEXO_ROOT_PASSWORD starts or ends with whitespace")
+		assert.NotContains(t, cfg.Warnings[0], "supersecret123")
 	}
 
 	env := map[string]string{config.EnvRootUser: "admin", config.EnvRootPassword: "inner space ok"}
@@ -211,6 +213,7 @@ func TestLoadSecretWhitespace(t *testing.T) {
 	cfg, err := l.Load(context.Background(), config.Input{Args: []string{"/data"}})
 	require.NoError(t, err)
 	assert.Equal(t, "inner space ok", cfg.RootPassword)
+	assert.Empty(t, cfg.Warnings)
 
 	env[config.EnvRootPassword] = "stale "
 	env[config.EnvRootPassword+config.FileSuffix] = "/run/secrets/password"
@@ -218,6 +221,7 @@ func TestLoadSecretWhitespace(t *testing.T) {
 	cfg, err = l.Load(context.Background(), config.Input{Args: []string{"/data"}})
 	require.NoError(t, err)
 	assert.Equal(t, "supersecret123", cfg.RootPassword, "the file wins and is trimmed")
+	assert.Empty(t, cfg.Warnings)
 }
 
 func TestLoadErrors(t *testing.T) {
