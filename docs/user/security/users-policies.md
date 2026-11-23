@@ -344,7 +344,8 @@ LDAP, for tests only. Nexo binds with the lookup account, finds the user with `u
 the escaped username; exactly one entry must match), binds as the user to check the password, then lists its
 groups with `group_search_filter` (`%d` is the DN of the user, `%s` the username), named by
 `group_name_attribute` (default `cn`). For Active Directory use `(sAMAccountName=%s)` and
-`(&(objectClass=group)(member=%d))`. Five failed attempts within a minute lock a username out for a minute.
+`(&(objectClass=group)(member=%d))`. Five failed attempts of a client within a minute lock that client out of the username for a
+minute; the other clients can still log in with it.
 
 The console login page then offers **Directory (LDAP)**. Applications use `AssumeRoleWithLDAPIdentity` (form
 fields `LDAPUsername` and `LDAPPassword` in the body, never in the URL):

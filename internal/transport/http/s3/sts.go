@@ -19,6 +19,7 @@ import (
 	"github.com/r3n3r0/nexo/internal/service/idp"
 	"github.com/r3n3r0/nexo/internal/service/policy"
 	"github.com/r3n3r0/nexo/internal/transport/http/httpx"
+	"github.com/r3n3r0/nexo/internal/transport/http/middleware"
 )
 
 // STS protocol constants (AWS Query protocol, API version 2011-06-15).
@@ -395,7 +396,7 @@ func (h *stsRoutes) assumeRoleWithLDAP(w http.ResponseWriter, r *http.Request, p
 		h.fail(w, r, stsError(domain.ErrInvalidArgument, "MissingParameter", "LDAPUsername and LDAPPassword are required."))
 		return
 	}
-	id, err := h.deps.IDP.LDAP(r.Context(), user, password)
+	id, err := h.deps.IDP.LDAP(r.Context(), idp.LDAPInput{Username: user, Password: password, Client: middleware.ClientOf(r).IP})
 	if err != nil {
 		h.fail(w, r, idpError(err, "AccessDenied"))
 		return

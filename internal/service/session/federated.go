@@ -31,7 +31,7 @@ func (s *service) LoginLDAP(ctx context.Context, in LDAPLoginInput) (*Session, e
 	if wait := s.throttle.check(in.Client, key, now); wait > 0 {
 		return nil, fmt.Errorf("session: %w", &ThrottledError{RetryAfter: wait})
 	}
-	id, err := s.deps.IDP.LDAP(ctx, in.Username, in.Password)
+	id, err := s.deps.IDP.LDAP(ctx, idp.LDAPInput{Username: in.Username, Password: in.Password, Client: in.Client})
 	if err != nil {
 		if errors.Is(err, domain.ErrAccessDenied) {
 			if lockout := s.throttle.fail(in.Client, key, now); lockout > 0 {

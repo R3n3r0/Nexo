@@ -35,8 +35,9 @@ type Service interface {
 	Exchange(ctx context.Context, in ExchangeInput) (Identity, error)
 	// LDAP authenticates a user of the directory by binding with its
 	// password, and reads its groups. Wrong credentials are
-	// domain.ErrAccessDenied; repeated failures of a name are throttled.
-	LDAP(ctx context.Context, username, password string) (Identity, error)
+	// domain.ErrAccessDenied; repeated failures of a client on a name are
+	// throttled.
+	LDAP(ctx context.Context, in LDAPInput) (Identity, error)
 }
 
 // Provider names.
@@ -77,6 +78,16 @@ type AuthCodeInput struct {
 	State         string
 	Nonce         string
 	CodeChallenge string
+}
+
+// LDAPInput are the parameters of an LDAP login.
+type LDAPInput struct {
+	Username string
+	Password string
+	// Client is the address of the client (behind the trusted proxies):
+	// the failures are counted per client and name, so that nobody locks
+	// another client out of an account by failing on its name.
+	Client string
 }
 
 // ExchangeInput are the parameters of the code exchange.

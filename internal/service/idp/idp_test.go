@@ -142,35 +142,41 @@ func TestLDAP(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, prov.LDAP)
 
-	id, err := svc.LDAP(ctx, "carol", "carol-pw")
+	id, err := svc.LDAP(ctx, idp.LDAPInput{Username: "carol", Password: "carol-pw"})
 	require.NoError(t, err)
 	assert.Equal(t, idp.ProviderLDAP, id.Provider)
 	assert.Equal(t, testutil.LDAPUserDN("carol"), id.Subject)
 	assert.ElementsMatch(t, []string{"analysts", "ops"}, id.Groups)
 
-	id, err = svc.LDAP(ctx, "dave", "dave-pw")
+	id, err = svc.LDAP(ctx, idp.LDAPInput{Username: "dave", Password: "dave-pw"})
 	require.NoError(t, err)
 	assert.Empty(t, id.Groups)
 
 	for _, c := range [][2]string{{"carol", "wrong"}, {"nobody", "x"}, {"carol", ""}, {"", "x"}, {"*", "carol-pw"}} {
-		_, err := svc.LDAP(ctx, c[0], c[1])
+		_, err := svc.LDAP(ctx, idp.LDAPInput{Username: c[0], Password: c[1]})
 		require.ErrorIs(t, err, domain.ErrAccessDenied, "%v", c)
 	}
 
-	// Repeated failures lock the name out, without asking the directory.
+	// Repeated failures lock the client out of the name, without asking
+	// the directory.
 	for range 5 {
-		_, _ = svc.LDAP(ctx, "dave", "bad")
+		_, _ = svc.LDAP(ctx, idp.LDAPInput{Username: "dave", Password: "bad", Client: "192.0.2.66"})
 	}
 	binds := d.Binds
-	_, err = svc.LDAP(ctx, "dave", "dave-pw")
+	_, err = svc.LDAP(ctx, idp.LDAPInput{Username: "Dave", Password: "dave-pw", Client: "192.0.2.66"})
 	require.ErrorIs(t, err, domain.ErrTooManyRequests)
 	assert.Equal(t, binds, d.Binds)
+	// Another client is not locked out of the account (regression: the
+	// failures were counted per name, so anyone failing on a name locked
+	// its owner out).
+	_, err = svc.LDAP(ctx, idp.LDAPInput{Username: "dave", Password: "dave-pw", Client: "192.0.2.1"})
+	require.NoError(t, err)
 	clk.Advance(time.Minute)
-	_, err = svc.LDAP(ctx, "dave", "dave-pw")
+	_, err = svc.LDAP(ctx, idp.LDAPInput{Username: "dave", Password: "dave-pw", Client: "192.0.2.66"})
 	require.NoError(t, err)
 
 	// An unreachable directory is unavailable, not a wrong password.
 	down, _ := newIDP(t, map[string]config.KV{"identity_ldap": {"enable": "on", "server_addr": "127.0.0.1:1", "tls": "off", "user_dn_search_base_dn": "dc=x"}})
-	_, err = down.LDAP(ctx, "carol", "carol-pw")
+	_, err = down.LDAP(ctx, idp.LDAPInput{Username: "carol", Password: "carol-pw"})
 	require.ErrorIs(t, err, domain.ErrServiceUnavailable)
 }

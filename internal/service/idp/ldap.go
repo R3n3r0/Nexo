@@ -21,7 +21,7 @@ const ldapTimeout = 10 * time.Second
 const maxLDAPGroups = 1000
 
 // LDAP implements Service.
-func (s *service) LDAP(ctx context.Context, username, password string) (Identity, error) {
+func (s *service) LDAP(ctx context.Context, in LDAPInput) (Identity, error) {
 	cfg, err := s.ldapConf(ctx)
 	if err != nil {
 		return Identity{}, err
@@ -29,13 +29,15 @@ func (s *service) LDAP(ctx context.Context, username, password string) (Identity
 	if cfg == nil {
 		return Identity{}, fmt.Errorf("%w: idp: no LDAP directory is configured", domain.ErrNotImplemented)
 	}
-	username = strings.TrimSpace(username)
+	username, password := strings.TrimSpace(in.Username), in.Password
 	// An empty password would be an unauthenticated bind, which many
 	// directories accept for any DN.
 	if username == "" || password == "" || len(username) > 256 || len(password) > 1024 {
 		return Identity{}, fmt.Errorf("%w: idp: invalid LDAP credentials", domain.ErrAccessDenied)
 	}
-	key := strings.ToLower(username)
+	// Per client and name: a name alone would let anyone lock its owner
+	// out by failing on it.
+	key := in.Client + "\x00" + strings.ToLower(username)
 	if s.throttle.blocked(key) {
 		return Identity{}, fmt.Errorf("%w: idp: too many failed logins for %q, retry in a minute", domain.ErrTooManyRequests, username)
 	}
