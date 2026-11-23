@@ -319,6 +319,42 @@ published: the baseline of the upgrade tests is the M7 commit (`f70cc7a`, built 
 - Contributor agreement: the `DCO` workflow checks that every commit of a pull request is signed off by its author
   (`.github/scripts/check-dco.sh`, `make dco`), and a pull request template reminds the sign-off.
 
+### Security and fixes (independent review, November 2026)
+- Bucket policies apply only to the S3 and Nexo actions: `"Action": "*"` is refused on save (use `s3:*`) and a
+  stored one no longer grants `admin:` actions on its bucket.
+- Block public access also covers the bucket policies and the access presets of the console: public statements
+  grant nothing to anonymous callers, and the reject mode refuses to save them (403 `public_access_blocked`).
+- A repeated `x-amz-*` header feeds the policy conditions with its first value, the one the operation uses; STS
+  requires a signed body; a Deny on `s3:ExistingObjectTag` fails closed when the tags cannot be read; a bucket
+  policy principal matches a single access key only as `accesskey:KEY`.
+- A replica request never replaces an existing version (Object Lock included): a retry of the same version is a
+  no-op, anything else answers 409 `OperationAborted`; a back-dated replica never gets an expired default
+  retention.
+- Hard quotas count the parts of the uploads in progress and fail closed when the source of a copy cannot be read;
+  a key holds at most 10000 versions (400 `MaxVersionsExceeded`) and keeps inline data in its first 100 only.
+- Protected videos: a forensic viewer never gets the key of an unmarked source, distributions refuse protected
+  videos, and with the forensic mark or the advanced mode segments and keys need a token, a ticket or a signed
+  request (share links and anonymous readers no longer stream them); a token without a version plays only the
+  current one; the stream limit is counted under the viewer's lock; the trace records live in the system store
+  (the old ones in the bucket are still read) and a trace tolerates wrong bits among the low 16; revocations are
+  scoped to the bucket and precise to the microsecond; at most 4 session channels per token and 32 per viewer of a
+  bucket on a node; an MP4 track without `tkhd` is refused instead of caching an empty init segment.
+- Console and identity: tagging from the console honours `s3:RequestObjectTag*`; the LDAP throttle counts per client
+  and name (no lockout of a user by others) and LDAP users are named by the directory's value; an OpenID name is
+  bound to its issuer and subject and the email names a user only when `email_verified`; federated sessions share
+  raw presigned links only (403 on managed links); `POST /policies` creates atomically (409).
+- Distributions: a disabled distribution keeps its ACME certificate, every distribution gets its own certificate id
+  (existing certificates are moved, not ordered again), TLS-ALPN-01 reads the store only for the names of
+  distributions, the directory redirect is never protocol-relative and signed URLs ignore the default port.
+- Internode RPC: the authentication failure limiter groups IPv6 addresses by /64, has a global budget and no longer
+  clears itself when its table is full.
+- Deployment: the Helm chart refuses to render a generated root password when it cannot read the cluster (Argo CD,
+  `helm template`); the operator refuses a root password change of an initialised cluster instead of restarting
+  every pod, and reads Secrets from the API server instead of caching those of the whole cluster; the third-party
+  GitHub Actions are pinned to commit SHAs; a secret variable with surrounding whitespace stops the startup.
+- Console: Retry of an upload whose multipart upload is gone starts a new one, and the browse routes keep the `.`
+  and `..` segments of object keys.
+
 ### Performance (O_DIRECT and zero-copy, T-9.2)
 - Zero-copy downloads: the GET of a single-drive (SNSD) version without SSE hands its part files to `sendfile(2)`
   over HTTP/1.1 without TLS, so the bytes go from the page cache to the socket without a copy in user space
