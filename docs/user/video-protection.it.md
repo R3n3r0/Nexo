@@ -73,6 +73,8 @@ La risposta contiene `playlist` (per qualsiasi player HLS), `player` (la pagina 
 (`createNexoClient().issuePlaybackToken()`); funziona qualsiasi linguaggio con un firmatario SigV4, e il pacchetto
 Go `nexoadmin` (`IssuePlaybackToken`).
 
+Un token emesso con `versionId` riproduce quella versione; senza, solo la versione corrente (mai una precedente).
+
 ## 3. Riproduci
 
 - **iframe**: `<iframe src="{player}" allow="fullscreen">`;

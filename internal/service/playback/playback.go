@@ -242,13 +242,15 @@ func (s *service) Verify(ctx context.Context, token, bucket, key, versionID stri
 }
 
 // check checks the claims of a signed token or ticket for a video: expiry,
-// the object it names, revocation.
+// the object it names, revocation. A token without a version follows the
+// current one: it plays no other (an older version, one a delete marker
+// hides).
 func (s *service) check(ctx context.Context, c *Claims, bucket, key, versionID string) (*Claims, error) {
 	now := s.deps.Clock.Now()
 	switch {
 	case now.Unix() >= c.ExpiresAt:
 		return nil, fmt.Errorf("%w: the playback token has expired", domain.ErrAccessDenied)
-	case c.Bucket != bucket || c.Key != key || (c.VersionID != "" && c.VersionID != versionID):
+	case c.Bucket != bucket || c.Key != key || c.VersionID != versionID:
 		return nil, fmt.Errorf("%w: the playback token is for another video", domain.ErrAccessDenied)
 	}
 	revoked, err := s.isRevoked(ctx, c, now)

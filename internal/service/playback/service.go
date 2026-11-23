@@ -23,7 +23,8 @@ type Service interface {
 	// missing subject.
 	Issue(ctx context.Context, req IssueRequest) (*Token, error)
 	// Verify checks a token for a video: signature, expiry, revocation,
-	// and the object it names (its version when the token names one).
+	// and the object it names: the version the token names, or the
+	// current one (versionID empty) for a token naming none.
 	// Every failure is domain.ErrAccessDenied.
 	Verify(ctx context.Context, token, bucket, key, versionID string) (*Claims, error)
 	// AuthorizeKey decides whether the stream of a token gets the key of

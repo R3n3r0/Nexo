@@ -74,7 +74,8 @@ The [JavaScript SDK](https://github.com/R3n3r0/Nexo/tree/main/sdk/js) wraps it f
 `nexoadmin` (`IssuePlaybackToken`).
 
 The `subject` identifies the viewer for your application (an account id): the simultaneous streams are counted by
-subject. The token is readable (not secret) and carries the watermark text; only Nexo can sign it.
+subject. The token is readable (not secret) and carries the watermark text; only Nexo can sign it. A token issued
+with `versionId` plays that version; without, it plays the current version only (never an older one).
 
 ## 3. Play
 

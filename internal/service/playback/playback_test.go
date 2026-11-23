@@ -66,7 +66,8 @@ func TestNewRequiresKey(t *testing.T) {
 
 // TestIssueVerify: a token plays its video until it expires; a token of
 // another video, another version, another deployment or a tampered one
-// does not; the claims are readable by the player.
+// does not, nor does a token following the current version play an older
+// one; the claims are readable by the player.
 //
 // covers: S-OBJ-17
 func TestIssueVerify(t *testing.T) {
@@ -111,6 +112,8 @@ func TestIssueVerify(t *testing.T) {
 	require.ErrorIs(t, err, domain.ErrAccessDenied, "another version")
 	_, err = svc.Verify(ctx, pinned.Token, "lms", "courses/intro.mp4", "v1")
 	require.NoError(t, err)
+	_, err = svc.Verify(ctx, tok.Token, "lms", "courses/intro.mp4", "v1")
+	require.ErrorIs(t, err, domain.ErrAccessDenied, "a token of the current version, asked for an older one")
 
 	clk.Advance(time.Hour)
 	_, err = svc.Verify(ctx, tok.Token, "lms", "courses/intro.mp4", "")

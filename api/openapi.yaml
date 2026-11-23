@@ -1171,6 +1171,7 @@ paths:
         A playback token streams one video without credentials: its playlists, segments and, for a protected
         video, its keys (at the pace of playback, to at most maxSessions simultaneous streams of the subject).
         The answer holds the master playlist with the token, for any HLS player, and the Nexo player page.
+        A token issued with versionId plays that version; without, only the current version.
       x-nexo-actions: ["nexo:IssuePlaybackToken"]
       requestBody:
         required: true
