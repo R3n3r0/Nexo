@@ -271,6 +271,10 @@ The XML response contains `AccessKeyId`, `SecretAccessKey`, `SessionToken` and `
 credentials cannot call `AssumeRole` themselves. A presigned URL signed with STS credentials expires at the
 latest with the session.
 
+The signature must cover the form of the request, which carries the session policy and the duration:
+`X-Amz-Content-Sha256: UNSIGNED-PAYLOAD` and the `STREAMING-*` payloads are refused with a body (the AWS SDKs,
+the AWS CLI and `curl --aws-sigv4` sign it).
+
 ## Identity federation (OpenID Connect, LDAP)
 
 Users of an external identity provider sign in to the console and obtain temporary credentials without a Nexo

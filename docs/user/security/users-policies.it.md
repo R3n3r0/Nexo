@@ -270,6 +270,10 @@ La risposta XML contiene `AccessKeyId`, `SecretAccessKey`, `SessionToken` ed `Ex
 temporanee non possono a loro volta chiamare `AssumeRole`. Un URL presigned firmato con credenziali STS
 scade al più tardi con la sessione.
 
+La firma deve coprire il form della richiesta, che porta la session policy e la durata:
+`X-Amz-Content-Sha256: UNSIGNED-PAYLOAD` e i payload `STREAMING-*` sono rifiutati con un body (gli SDK AWS,
+l'AWS CLI e `curl --aws-sigv4` lo firmano).
+
 ## Federazione delle identità (OpenID Connect, LDAP)
 
 Gli utenti di un provider di identità esterno accedono alla console e ottengono credenziali temporanee senza un

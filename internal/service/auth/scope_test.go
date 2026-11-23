@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -81,4 +82,46 @@ func TestCredentialScopeService(t *testing.T) {
 		assertS3Error(t, err, domain.ErrInvalidArgument, "InvalidArgument")
 		assert.Contains(t, err.Error(), "service 'sts' is wrong")
 	})
+}
+
+// TestSTSSignedPayload is a regression test: the form of an STS request
+// carries the parameters of the session (Policy, DurationSeconds), so its
+// body must be covered by the signature. UNSIGNED-PAYLOAD and aws-chunked
+// are refused with a body; the signed query of a body-less request is
+// enough.
+func TestSTSSignedPayload(t *testing.T) {
+	ctx := context.Background()
+	stsCtx := auth.WithExpectedService(ctx, auth.ServiceSTS)
+	v := newVerifier(t, clock.NewFake(testNow))
+	signer := v4.NewSigner(func(o *v4.SignerOptions) { o.DisableURIPathEscaping = true })
+	creds := aws.Credentials{AccessKeyID: awsAccessKey, SecretAccessKey: awsSecretKey}
+	form := "Action=AssumeRole&Version=2011-06-15&Policy=%7B%7D"
+	build := func(t *testing.T, service, hash, body string) *http.Request {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "http://localhost:9000/", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("X-Amz-Content-Sha256", hash)
+		require.NoError(t, signer.SignHTTP(ctx, creds, req, hash, service, "us-east-1", testNow))
+		return req
+	}
+	for _, hash := range []string{"UNSIGNED-PAYLOAD", "STREAMING-AWS4-HMAC-SHA256-PAYLOAD", "STREAMING-UNSIGNED-PAYLOAD-TRAILER"} {
+		_, err := v.Verify(stsCtx, build(t, auth.ServiceSTS, hash, form))
+		assertS3Error(t, err, domain.ErrInvalidArgument, "InvalidArgument", hash)
+	}
+	_, err := v.Verify(stsCtx, build(t, auth.ServiceSTS, sha256Hex([]byte(form)), form))
+	require.NoError(t, err, "a signed body")
+	_, err = v.Verify(stsCtx, build(t, auth.ServiceSTS, "UNSIGNED-PAYLOAD", ""))
+	require.NoError(t, err, "no body")
+	_, err = v.Verify(ctx, build(t, auth.ServiceS3, "UNSIGNED-PAYLOAD", form))
+	require.NoError(t, err, "S3 keeps UNSIGNED-PAYLOAD")
+
+	// A presigned STS URL carries its parameters in the signed query: a
+	// body would be unsigned.
+	req := httptest.NewRequest(http.MethodPost, "http://localhost:9000/?Action=AssumeRole&Version=2011-06-15&X-Amz-Expires=300", nil)
+	signed, _, err := signer.PresignHTTP(ctx, creds, req, "UNSIGNED-PAYLOAD", auth.ServiceSTS, "us-east-1", testNow)
+	require.NoError(t, err)
+	_, err = v.VerifyPresigned(stsCtx, httptest.NewRequest(http.MethodPost, signed, nil))
+	require.NoError(t, err)
+	_, err = v.VerifyPresigned(stsCtx, httptest.NewRequest(http.MethodPost, signed, strings.NewReader("Policy=")))
+	assertS3Error(t, err, domain.ErrInvalidArgument, "InvalidArgument")
 }
