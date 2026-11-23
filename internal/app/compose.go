@@ -374,11 +374,12 @@ func compose(ctx context.Context, d composeDeps) (*services, error) {
 		Store:       stores.policies,
 		Attachments: identities,
 		Buckets:     bucketPolicies{store: stores.buckets},
-		AccessRules: access.eval,
-		Clock:       d.clock,
-		Logger:      logger,
+		AccessRules:  access.eval,
+		PublicAccess: access.public,
+		Clock:        d.clock,
+		Logger:       logger,
 	})
-	buckets, err := bucket.New(bucket.Deps{Objects: objects, Store: stores.buckets, Policy: policies, Locks: f.locks, KMS: keys, Clock: d.clock, Logger: logger},
+	buckets, err := bucket.New(bucket.Deps{Objects: objects, Store: stores.buckets, Policy: policies, PublicAccess: access.public, Locks: f.locks, KMS: keys, Clock: d.clock, Logger: logger},
 		bucket.WithRegion(cfg.Region))
 	if err != nil {
 		return nil, err

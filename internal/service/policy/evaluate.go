@@ -187,6 +187,7 @@ func (s *service) evaluate(ctx context.Context, args Args, trace bool) (Decision
 		deny, parentAllow, inlineAllow, bucketAllow *hit
 		hasInline                                   bool
 		evaluated                                   []EvaluatedStatement
+		blocked                                     *bool
 	)
 scan:
 	for d := range docs {
@@ -197,6 +198,10 @@ scan:
 		for i := range doc.policy.Statement {
 			stmt := &doc.policy.Statement[i]
 			mismatch := matchStatement(stmt, req, doc.source == SourceBucket)
+			if mismatch == MismatchNone && doc.source == SourceBucket && id.IsAnonymous && statementIsPublic(stmt) &&
+				s.publicBlocked(ctx, args, &blocked) {
+				mismatch = MismatchBlockedPublic
+			}
 			if trace {
 				evaluated = append(evaluated, EvaluatedStatement{
 					Source: doc.source, PolicyName: doc.name, Group: doc.group, Index: i, Sid: stmt.SID,
@@ -246,6 +251,28 @@ scan:
 	d.Evaluated = evaluated
 	d.EvaluatedRules = rules.Evaluated
 	return d, nil
+}
+
+// publicBlocked reports whether the block public access is in effect on
+// the bucket of args (Deps.PublicAccess), read once per evaluation into
+// *cached: the public statements of its bucket policy then grant nothing
+// to anonymous callers (RestrictPublicBuckets). A setting that cannot be
+// read blocks (fail closed), as for the access rules.
+func (s *service) publicBlocked(ctx context.Context, args Args, cached **bool) bool {
+	if *cached != nil {
+		return **cached
+	}
+	on := false
+	if s.deps.PublicAccess != nil && !args.ignoreBlock {
+		var err error
+		on, _, err = s.deps.PublicAccess.PublicAccessBlock(ctx, args.Bucket)
+		if err != nil {
+			s.deps.Logger.WarnContext(ctx, "policy: block public access unknown, blocking", "bucket", args.Bucket, "err", err)
+			on = true
+		}
+	}
+	*cached = &on
+	return on
 }
 
 func firstHit(current, h *hit) *hit {

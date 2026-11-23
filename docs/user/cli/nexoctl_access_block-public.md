@@ -7,7 +7,8 @@ Block the public access of the cluster or of a bucket
 Block the access rules granting everyone ("\*"), on every bucket (ALIAS) or on
 one (ALIAS/BUCKET). In the reject mode (a setting of the cluster) such a rule
 is refused when saved and the stored ones are ignored; in the ignore mode they
-are accepted and ignored. Deny rules are never affected.
+are accepted and ignored. Deny rules are never affected. The public statements
+of the bucket policy are treated alike, for anonymous users.
 
 ```
 nexoctl access block-public [flags]

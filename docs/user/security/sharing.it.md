@@ -155,12 +155,15 @@ nexoctl: error: local/sito: rule 1 ("preset-public-read"), principals: public ac
 - `reject` (default): le regole pubbliche sono rifiutate al salvataggio;
 - `ignore`: vengono salvate ma ignorate durante la valutazione;
 - vale anche per le distribuzioni `website` pubbliche, che rispondono `403` finché il blocco è attivo;
+- vale per la bucket policy come in S3: i suoi statement pubblici (principale `*` o `NotPrincipal`, non limitati a
+  indirizzi di origine fissi) non concedono nulla agli anonimi finché il blocco è attivo, e nella modalità `reject`
+  una policy pubblica è rifiutata al salvataggio (`nexoctl anonymous set`, `PutBucketPolicy` e la console
+  rispondono `AccessDenied`/`public_access_blocked`); gli utenti con credenziali mantengono ciò che concede loro;
 - si imposta anche all'avvio per tutto il cluster con `--block-public-access` (`NEXO_BLOCK_PUBLIC_ACCESS`)
   o a caldo con il sottosistema `access` (`nexoctl admin config set local access block_public=on`).
 
-> **Nota**: il block public access agisce sulle regole di accesso e sulle distribuzioni; una bucket policy
-> anonima impostata con `nexoctl anonymous` (o con `PutBucketPolicy`) resta in vigore. Per chiudere un
-> accesso anonimo verifica sempre anche `nexoctl anonymous list local/bucket`.
+> **Nota**: una bucket policy pubblica salvata prima del blocco resta memorizzata e torna in vigore quando il
+> blocco viene disattivato: verifica anche `nexoctl anonymous list local/bucket`.
 
 ## CORS
 

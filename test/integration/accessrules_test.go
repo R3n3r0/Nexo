@@ -415,6 +415,47 @@ func TestAccessRulesPublicAndBlocked(t *testing.T) {
 	assert.Equal(t, http.StatusOK, e.anonStatus(http.MethodGet, "/site/priv/x", nil))
 }
 
+// TestBucketPolicyBlockPublic checks the block public access on the bucket
+// policies, as in S3: while it is in effect a public bucket policy grants
+// nothing to anonymous users (RestrictPublicBuckets) and, in the reject
+// mode, is refused when saved (BlockPublicPolicy), through S3 and through
+// the presets of the console.
+//
+// covers: S-ACC-03
+func TestBucketPolicyBlockPublic(t *testing.T) {
+	e := newEnv(t)
+	e.mkBucket("pub")
+	e.put("pub", "a.txt", []byte("hello"))
+	public := policyJSON(`{"Effect":"Allow","Principal":"*","Action":"s3:GetObject","Resource":"arn:aws:s3:::pub/*"}`)
+	_, err := e.root.PutBucketPolicy(e.ctx, &s3.PutBucketPolicyInput{Bucket: aws.String("pub"), Policy: aws.String(public)})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, e.anonStatus(http.MethodGet, "/pub/a.txt", nil))
+	ar := e.srv.AccessRules
+
+	// Bucket level, reject mode (default): ignored and refused.
+	_, err = ar.SetBlockPublic(e.ctx, accessrule.BlockPublicInput{Bucket: "pub", Enabled: true})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusForbidden, e.anonStatus(http.MethodGet, "/pub/a.txt", nil))
+	_, err = e.root.PutBucketPolicy(e.ctx, &s3.PutBucketPolicyInput{Bucket: aws.String("pub"), Policy: aws.String(public)})
+	assert.Equal(t, "AccessDenied", apiCode(err))
+	resp := e.consoleLogin(e.rootCreds()).do(http.MethodPut, "/buckets/pub/access", `{"preset":"download"}`)
+	assert.Equal(t, http.StatusForbidden, resp.StatusCode, "%s", resp.Body)
+	assert.Contains(t, string(resp.Body), "public_access_blocked", "the presets of the console too")
+	_, err = ar.SetBlockPublic(e.ctx, accessrule.BlockPublicInput{Bucket: "pub", Enabled: false})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, e.anonStatus(http.MethodGet, "/pub/a.txt", nil))
+
+	// Cluster level, ignore mode: saved, ignored.
+	_, err = ar.SetBlockPublic(e.ctx, accessrule.BlockPublicInput{Enabled: true, Mode: accessrule.BlockModeIgnore})
+	require.NoError(t, err)
+	_, err = e.root.PutBucketPolicy(e.ctx, &s3.PutBucketPolicyInput{Bucket: aws.String("pub"), Policy: aws.String(public)})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusForbidden, e.anonStatus(http.MethodGet, "/pub/a.txt", nil))
+	_, err = ar.SetBlockPublic(e.ctx, accessrule.BlockPublicInput{Enabled: false})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, e.anonStatus(http.MethodGet, "/pub/a.txt", nil))
+}
+
 // TestAccessRulesPropagation is TAR-09: a change of the rules or of the
 // block public access saved on a node is in effect on every node within a
 // second, without restart (the bucket metadata and the configuration are

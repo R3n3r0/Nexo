@@ -337,6 +337,39 @@ func TestBlockPublicAccess(t *testing.T) {
 		require.NoError(t, f.config.Set(f.ctx, accessrule.ConfigSubsystem, config.KV{"block_public": "perhaps"}))
 		assert.False(t, f.evaluate(req{id: anon, key: "a"}).Allowed)
 	})
+
+	// The block public access of the bucket policies is read the same way
+	// (policy.PublicAccessBlock): cluster level with its mode, then the
+	// bucket level; an unreadable setting blocks.
+	t.Run("bucket policies", func(t *testing.T) {
+		f := newFixture(t, accessrule.WithBlockPublicDefault(false, accessrule.BlockModeIgnore))
+		_, err := accessrule.NewPublicAccessBlock(accessrule.EvaluatorDeps{})
+		assert.ErrorIs(t, err, domain.ErrInvalidArgument)
+		pab, err := accessrule.NewPublicAccessBlock(accessrule.EvaluatorDeps{Source: f.source, Config: f.config},
+			accessrule.WithBlockPublicDefault(false, accessrule.BlockModeIgnore))
+		require.NoError(t, err)
+		check := func(name string, wantBlocked, wantReject bool) {
+			t.Helper()
+			blocked, reject, err := pab.PublicAccessBlock(f.ctx, name)
+			require.NoError(t, err)
+			assert.Equal(t, wantBlocked, blocked, name)
+			assert.Equal(t, wantReject, reject, name)
+		}
+		check(testBucket, false, false)
+		_, err = f.svc.SetBlockPublic(f.ctx, accessrule.BlockPublicInput{Bucket: testBucket, Enabled: true})
+		require.NoError(t, err)
+		check(testBucket, true, false)
+		check("other", false, false)
+		_, err = f.svc.SetBlockPublic(f.ctx, accessrule.BlockPublicInput{Enabled: true, Mode: accessrule.BlockModeReject})
+		require.NoError(t, err)
+		check("other", true, true)
+		check("", true, true)
+
+		require.NoError(t, f.config.Set(f.ctx, accessrule.ConfigSubsystem, config.KV{"block_public": "perhaps"}))
+		blocked, _, err := pab.PublicAccessBlock(f.ctx, "other")
+		assert.Error(t, err)
+		assert.True(t, blocked)
+	})
 }
 
 // TestPresets checks the public presets, their replacement and the

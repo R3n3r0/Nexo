@@ -26,6 +26,10 @@ type Deps struct {
 	// Policy parses and validates bucket policies and decides whether they
 	// are public.
 	Policy policy.Service
+	// PublicAccess, when set, refuses a public bucket policy while the
+	// block public access in the reject mode is in effect on the bucket
+	// (SetPolicy, policy.ErrPublicPolicyBlocked). Optional.
+	PublicAccess policy.PublicAccessBlock
 	// Locks serializes the read-modify-write cycles of a bucket's
 	// configuration (default: a local locker; pass the deployment's
 	// locker so that every node serializes on the same locks).

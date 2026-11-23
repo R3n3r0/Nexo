@@ -358,6 +358,76 @@ func TestBucketPolicyAdminActions(t *testing.T) {
 	assert.True(t, d.Allowed, "nexo actions remain grantable")
 }
 
+// publicBlock is a policy.PublicAccessBlock with fixed answers, counting
+// its calls.
+type publicBlock struct {
+	blocked bool
+	err     error
+	calls   int
+}
+
+func (p *publicBlock) PublicAccessBlock(context.Context, string) (bool, bool, error) {
+	p.calls++
+	return p.blocked, true, p.err
+}
+
+// TestBucketPolicyBlockPublic checks RestrictPublicBuckets: while the block
+// public access is in effect, the public statements of a bucket policy
+// grant nothing to anonymous callers; authenticated users, and the
+// statements pinned to fixed sources, are not affected.
+func TestBucketPolicyBlockPublic(t *testing.T) {
+	ctx := context.Background()
+	block := &publicBlock{blocked: true}
+	svc := policy.New(policy.Deps{PublicAccess: block, Clock: clock.NewFake(testNow)})
+	bp := mustPolicy(t, doc(
+		`{"Sid":"Public","Effect":"Allow","Principal":"*","Action":"s3:GetObject","Resource":"arn:aws:s3:::pub/*"}`,
+		`{"Sid":"NotBob","Effect":"Allow","NotPrincipal":{"AWS":"bob"},"Action":"s3:ListBucket","Resource":"arn:aws:s3:::pub"}`,
+		`{"Sid":"LAN","Effect":"Allow","Principal":"*","Action":"s3:PutObject","Resource":"arn:aws:s3:::pub/*","Condition":{"IpAddress":{"aws:SourceIp":"10.0.0.0/8"}}}`,
+	))
+	on := func(id *domain.Identity, action policy.Action, object string) policy.Args {
+		return policy.Args{Identity: id, Action: action, Bucket: "pub", Object: object, BucketPolicy: bp,
+			Conditions: map[string][]string{"aws:SourceIp": {"10.1.2.3"}}}
+	}
+	runEvalCases(t, svc, []evalCase{
+		{name: "anonymous public statement ignored", args: on(nil, policy.ActionGetObject, "a")},
+		{name: "anonymous NotPrincipal statement ignored", args: on(nil, policy.ActionListBucket, "")},
+		{name: "anonymous statement pinned to a network applies", args: on(nil, policy.ActionPutObject, "a"), allowed: true, source: policy.SourceBucket, sid: "LAN"},
+		{name: "users keep the public statements", args: on(user("erin"), policy.ActionGetObject, "a"), allowed: true, source: policy.SourceBucket, sid: "Public"},
+	})
+
+	d, err := svc.Simulate(ctx, on(nil, policy.ActionGetObject, "a"))
+	require.NoError(t, err)
+	require.NotEmpty(t, d.Evaluated)
+	assert.Equal(t, policy.MismatchBlockedPublic, d.Evaluated[0].Mismatch)
+
+	// The setting is read once per evaluation, and only when a public
+	// statement would apply to an anonymous caller.
+	block.calls = 0
+	_, err = svc.Evaluate(ctx, on(nil, policy.ActionGetObject, "a"))
+	require.NoError(t, err)
+	assert.Equal(t, 1, block.calls)
+	_, err = svc.Evaluate(ctx, on(user("erin"), policy.ActionGetObject, "a"))
+	require.NoError(t, err)
+	assert.Equal(t, 1, block.calls)
+
+	// Not blocked: the document applies as written; unknown: blocked.
+	block.blocked = false
+	d, err = svc.Evaluate(ctx, on(nil, policy.ActionGetObject, "a"))
+	require.NoError(t, err)
+	assert.True(t, d.Allowed, d.Reason)
+	block.err = domain.ErrReadQuorum
+	d, err = svc.Evaluate(ctx, on(nil, policy.ActionGetObject, "a"))
+	require.NoError(t, err)
+	assert.False(t, d.Allowed, "fail closed")
+
+	// The presets report what the document grants, blocked or not.
+	block.blocked, block.err = true, nil
+	assert.Equal(t, policy.PresetDownload, svc.DetectPreset(ctx, mustPolicy(t, doc(
+		`{"Effect":"Allow","Principal":"*","Action":"s3:GetObject","Resource":"arn:aws:s3:::pub/*"}`,
+		`{"Effect":"Allow","Principal":"*","Action":"s3:ListBucket","Resource":"arn:aws:s3:::pub"}`,
+	)), "pub", ""))
+}
+
 func TestEvaluateErrors(t *testing.T) {
 	ctx := context.Background()
 	svc, _ := newEngine(t)

@@ -19,6 +19,7 @@ import (
 	"github.com/r3n3r0/nexo/internal/service/cache"
 	"github.com/r3n3r0/nexo/internal/service/certs"
 	"github.com/r3n3r0/nexo/internal/service/distribution"
+	"github.com/r3n3r0/nexo/internal/service/policy"
 	"github.com/r3n3r0/nexo/internal/transport/http/httpx"
 	"github.com/r3n3r0/nexo/internal/transport/http/middleware"
 )
@@ -282,6 +283,7 @@ func refinedProblem(err error) (int, string, bool) {
 		code   string
 	}{
 		{accessrule.ErrPublicAccessBlocked, http.StatusForbidden, codePublicAccessBlocked},
+		{policy.ErrPublicPolicyBlocked, http.StatusForbidden, codePublicAccessBlocked},
 		{accessrule.ErrTooManyRules, http.StatusBadRequest, codeTooManyAccessRules},
 		{accessrule.ErrConfirmationRequired, http.StatusBadRequest, codeConfirmationRequired},
 		{accessrule.ErrInvalidRule, http.StatusBadRequest, codeInvalidAccessRule},
