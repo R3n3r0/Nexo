@@ -95,15 +95,23 @@ type MediaDeps struct {
 	// may still play (revocations, newer streams of the viewer; default
 	// playback.DefaultRefresh).
 	SessionAlive time.Duration
-	Enc          httpx.Codec
-	Clock        clock.Clock
-	Logger       *slog.Logger
+	// MaxTokenChannels bounds the session channels a playback token holds
+	// open at once on this node (default DefaultTokenChannels), and
+	// MaxViewerChannels those of the tokens of a viewer of a bucket
+	// (default DefaultViewerChannels): a token cannot pile up channels,
+	// each a goroutine and its timers until the token expires.
+	MaxTokenChannels  int
+	MaxViewerChannels int
+	Enc               httpx.Codec
+	Clock             clock.Clock
+	Logger            *slog.Logger
 }
 
 type mediaRoutes struct {
-	deps  MediaDeps
-	opts  options
-	authz *authorizer
+	deps     MediaDeps
+	opts     options
+	authz    *authorizer
+	channels *sessionChannels
 }
 
 var _ MediaRoutes = (*mediaRoutes)(nil)
@@ -128,7 +136,14 @@ func NewMediaRoutes(deps MediaDeps, opts ...Option) (MediaRoutes, error) {
 	if deps.Logger == nil {
 		deps.Logger = slog.Default()
 	}
-	h := &mediaRoutes{deps: deps, opts: newOptions(opts)}
+	if deps.MaxTokenChannels <= 0 {
+		deps.MaxTokenChannels = DefaultTokenChannels
+	}
+	if deps.MaxViewerChannels <= 0 {
+		deps.MaxViewerChannels = DefaultViewerChannels
+	}
+	h := &mediaRoutes{deps: deps, opts: newOptions(opts),
+		channels: &sessionChannels{perToken: deps.MaxTokenChannels, perViewer: deps.MaxViewerChannels, open: map[string]int{}}}
 	h.authz = &authorizer{policy: deps.Policy, enc: deps.Enc, clock: deps.Clock, objects: deps.Objects}
 	return h, nil
 }

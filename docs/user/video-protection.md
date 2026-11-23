@@ -115,7 +115,8 @@ changes on the wire:
 4. The player asks the keys on the channel; they arrive wrapped with the session key and are imported into WebCrypto
    as non-extractable: they never appear in clear in the network tab nor in a JavaScript variable.
 5. Revocation, a newer stream of the viewer (max sessions) and the expiry of the token close the channel at once;
-   so does the stop of a node (the player reconnects to another one).
+   so does the stop of a node (the player reconnects to another one). A node keeps at most 4 channels of a token open
+   at once, and 32 of the tokens of a viewer of the bucket: more answer `503 SlowDown` until one closes.
 
 **Older devices.** The Nexo player decrypts in a Media Source Extensions loader: Chrome, Edge, Firefox, Safari on
 macOS and iPadOS, Safari on iPhone from iOS 17.1. With `--legacy-devices standard` the other browsers play the

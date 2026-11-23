@@ -155,7 +155,10 @@ network tab of the browser. The advanced mode moves them into a channel only the
    imports it into WebCrypto as non-extractable and decrypts the segments in its loader: the keys never appear in
    clear in the network tab nor in a JavaScript variable.
 6. The channel closes when the token expires, is revoked or is replaced by a newer stream of the viewer (`closed`
-   message, then close 1008), and when the node stops (1001): the player reconnects to another node.
+   message, then close 1008), and when the node stops (1001): the player reconnects to another node. Each node
+   keeps at most 4 channels of a token open at once and 32 of the tokens of a viewer of a bucket
+   (`MediaDeps.MaxTokenChannels`, `MaxViewerChannels`): a token cannot pile up channels, each a goroutine and its
+   timers until it expires; the handshake beyond answers `SlowDown`.
 
 `legacyDevices: standard` lets the browsers without MSE (the WebCrypto loader needs it) play the standard way;
 `refuse` (default) keeps them out.

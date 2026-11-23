@@ -110,7 +110,9 @@ emette gli stessi token e incorpora il player di Nexo (iframe, `<nexo-player>`, 
 4. Il player chiede le chiavi sul canale; arrivano avvolte con la chiave di sessione e vengono importate in WebCrypto
    come non estraibili: non compaiono mai in chiaro nella scheda di rete né in una variabile JavaScript.
 5. La revoca, un flusso più recente dello spettatore (max sessioni) e la scadenza del token chiudono subito il
-   canale; lo stesso fa l'arresto di un nodo (il player si ricollega a un altro).
+   canale; lo stesso fa l'arresto di un nodo (il player si ricollega a un altro). Un nodo tiene aperti al più 4
+   canali di un token alla volta, e 32 dei token di uno spettatore del bucket: gli altri ricevono `503 SlowDown`
+   finché uno non si chiude.
 
 **Dispositivi datati.** Il player di Nexo decifra in un loader Media Source Extensions: Chrome, Edge, Firefox,
 Safari su macOS e iPadOS, Safari su iPhone da iOS 17.1. Con `--legacy-devices standard` gli altri browser
