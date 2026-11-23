@@ -78,6 +78,9 @@ func (l *layer) DeleteObject(ctx context.Context, bucket, key string, opts Delet
 			}
 			reported = marker.VersionID
 		}
+		if err := l.checkVersionCount(ctx, bucket, key, marker.VersionID); err != nil {
+			return DeletedObject{}, err
+		}
 		if err := checkLocks(ctx); err != nil {
 			return DeletedObject{}, fmt.Errorf("%s: delete %s/%s: %w", l.name, bucket, key, err)
 		}

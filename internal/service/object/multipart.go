@@ -850,6 +850,9 @@ func (l *layer) CompleteMultipartUpload(ctx context.Context, in CompleteMultipar
 		forcedID, modTime = m.Replica.VersionID, m.Replica.ModTime
 	}
 	versionID, versioned := l.versionFor(cfg, forcedID)
+	if err := l.checkVersionCount(ctx, in.Bucket, in.Key, versionID); err != nil {
+		return domain.ObjectInfo{}, err
+	}
 	if modTime.IsZero() {
 		modTime = l.commitTime(ctx, in.Bucket, in.Key)
 	}

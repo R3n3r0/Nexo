@@ -30,6 +30,11 @@ type options struct {
 	pinnedReadParts int
 	// compression selects the versions stored compressed (nil: none).
 	compression CompressionPolicy
+	// maxVersions bounds the versions of an object (default 10000).
+	maxVersions int
+	// inlineVersions is the number of versions of an object from which
+	// its new versions are no longer stored inline (default 100).
+	inlineVersions int
 }
 
 func defaultOptions() options {
@@ -43,6 +48,33 @@ func defaultOptions() options {
 		// A read of up to 8 parts opens at most 8 part files (fs) or 8
 		// times the data shards (erasure) at once.
 		pinnedReadParts: 8,
+		// Every write of a version reads and rewrites the xl.meta of
+		// the object, which holds all its versions and their inline
+		// data: 10000 versions at most (as MinIO), and at most about
+		// 100 inline ones (100 times the inline limit).
+		maxVersions:    10000,
+		inlineVersions: 100,
+	}
+}
+
+// WithMaxVersions bounds the versions (and delete markers) of an object:
+// a write beyond the limit fails with MaxVersionsExceeded.
+func WithMaxVersions(n int) Option {
+	return func(o *options) {
+		if n > 0 {
+			o.maxVersions = n
+		}
+	}
+}
+
+// WithInlineVersions sets the number of versions of an object from which
+// its new versions are stored in a data directory whatever their size, so
+// that the inline data of its xl.meta stays bounded.
+func WithInlineVersions(n int) Option {
+	return func(o *options) {
+		if n > 0 {
+			o.inlineVersions = n
+		}
 	}
 }
 

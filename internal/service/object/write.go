@@ -144,7 +144,15 @@ func (l *layer) writeObject(ctx context.Context, bucket, key string, body io.Rea
 	}
 	tmpDir := ""
 	var compIndex []byte
-	if storedSize >= 0 && storedSize <= l.opts.inlineLimit {
+	// A key with many versions gets no more inline ones: every write
+	// rewrites its xl.meta, inline data included. A new version id is
+	// only given when versioning is enabled (or by a replica); the null
+	// version replaces itself.
+	inline := storedSize >= 0 && storedSize <= l.opts.inlineLimit
+	if inline && (cfg.Versioning == domain.VersioningEnabled || in.versionID != "") {
+		inline = l.versionCount(ctx, bucket, key) < l.opts.inlineVersions
+	}
+	if inline {
 		buf, err := io.ReadAll(io.LimitReader(data, storedSize+1))
 		if err != nil {
 			return domain.ObjectInfo{}, fmt.Errorf("%s: read body: %w", l.name, mapBodyErr(err))
@@ -256,6 +264,10 @@ func (l *layer) writeObject(ctx context.Context, bucket, key string, body io.Rea
 	// The version and its time are decided at the commit, so that the
 	// latest version is always the last one committed.
 	fi.VersionID, fi.Versioned = l.versionFor(cfg, in.versionID)
+	if err := l.checkVersionCount(ctx, bucket, key, fi.VersionID); err != nil {
+		l.cleanupTmp(ctx, st, tmpDir)
+		return domain.ObjectInfo{}, err
+	}
 	fi.ModTime = in.modTime
 	if fi.ModTime.IsZero() {
 		fi.ModTime = l.commitTime(ctx, bucket, key)
@@ -346,6 +358,33 @@ func (l *layer) commitVersion(ctx context.Context, st store, bucket, key string,
 	}
 	l.dropElsewhere(ctx, st, bucket, key, fi.VersionID)
 	return nil
+}
+
+// versionCount returns the number of versions (delete markers included)
+// of bucket/key: 0 for a new key, or one that cannot be read (the write
+// reports the failure itself).
+func (l *layer) versionCount(ctx context.Context, bucket, key string) int {
+	st, err := l.place.forRead(ctx, bucket, key)
+	if err != nil {
+		return 0
+	}
+	cur, err := st.ReadVersion(ctx, bucket, key, "", false)
+	if err != nil {
+		return 0
+	}
+	return cur.NumVersions
+}
+
+// checkVersionCount refuses a new version (or delete marker) of
+// bucket/key once it has the maximum number of versions; versionID ""
+// (the null version) replaces itself and is always accepted. It runs
+// under the write lock of the key.
+func (l *layer) checkVersionCount(ctx context.Context, bucket, key, versionID string) error {
+	if versionID == "" || l.versionCount(ctx, bucket, key) < l.opts.maxVersions {
+		return nil
+	}
+	return domain.NewS3Error(domain.ErrInvalidArgument, "MaxVersionsExceeded",
+		fmt.Sprintf("You've exceeded the limit on the number of versions you can create on this object (%d).", l.opts.maxVersions)).WithResource(bucket + "/" + key)
 }
 
 // commitTime returns the modification time of a new version (or delete

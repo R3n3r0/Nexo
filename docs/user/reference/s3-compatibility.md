@@ -79,6 +79,7 @@ stream (`Records`, `Progress`, `Stats`, `End`), as the SDKs expect. It needs `s3
 | Notifications | Records in the S3 format with `eventSource` `nexo:s3`; the payload adds `EventName` and `Key` at the top level (like MinIO); retention and legal hold changes generate no events, as in S3 |
 | Slow downloads | A client that stops reading the body of a GET for more than 20 s (`NEXO_SEND_TIMEOUT`) sees the response aborted (on HTTP/2 the connection that no longer accepts bytes is closed); a client that reads steadily is never aborted, even with many HTTP/2 streams on the same connection, as long as the connection receives at least about 40 KB/s |
 | Specific errors | `XNexoQuotaExceeded` and `XNexoStorageFull` (507), `XNexoParentIsObject` and `XNexoObjectExistsAsDirectory` (400); a set without quorum answers `503 SlowDownWrite`/`SlowDownRead` (`XNexoLockTimeout` if it cannot get the lock, `ServiceUnavailable` for an offline drive or node); the SDKs retry `503` responses, `SlowDown` remains for throttled requests |
+| Versions per object | At most 10000 versions and delete markers per key (as MinIO; S3 has no limit): beyond it a new version or delete marker answers `400 MaxVersionsExceeded` until a version is deleted. From the 100th version on, new versions are never stored inline in the metadata, whatever their size |
 | Block public access | Acts on the access rules and on the distributions, not on anonymous bucket policies (see [Sharing](../security/sharing.md)) |
 
 Otherwise the responses follow S3 even in the details the SDKs check: for example no
