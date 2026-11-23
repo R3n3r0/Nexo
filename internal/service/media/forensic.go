@@ -85,9 +85,9 @@ func (s *service) variantB(ctx context.Context, src Source, a *cached) *cached {
 		s.deps.Logger.WarnContext(ctx, "media: forensic variants do not line up", "bucket", src.Bucket, "key", src.Key)
 		return nil
 	}
-	a.initOnce.Do(func() { a.init, a.initErr = a.p.initSegment() })
-	b.initOnce.Do(func() { b.init, b.initErr = b.p.initSegment() })
-	if a.initErr != nil || b.initErr != nil || !bytes.Equal(a.init, b.init) {
+	aInit, aErr := a.initSegment()
+	bInit, bErr := b.initSegment()
+	if aErr != nil || bErr != nil || !bytes.Equal(aInit, bInit) {
 		s.deps.Logger.WarnContext(ctx, "media: forensic variants differ in their init segment", "bucket", src.Bucket, "key", src.Key)
 		return nil
 	}
