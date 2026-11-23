@@ -152,21 +152,56 @@ func (s *service) Trace(ctx context.Context, bucket, read string, limit int) ([]
 	if err != nil {
 		return nil, err
 	}
-	// The low 16 bits name the directory of the records: known, one
-	// directory is read, else every record.
-	prefix := domain.MediaTracePrefix
+	// The low 16 bits name the directory of the records: known, that
+	// directory is read first. The match tolerates wrong bits, which may
+	// be among the low 16 too: unless a record there agrees with every
+	// bit, every other record is read as well.
+	var (
+		matches []domain.MediaTraceMatch
+		scanned int
+		dir     string
+	)
 	if mask&0xffff == 0xffff {
-		prefix = fmt.Sprintf("%s%04x/", domain.MediaTracePrefix, want&0xffff)
+		dir = fmt.Sprintf("%s%04x/", domain.MediaTracePrefix, want&0xffff)
+		if matches, err = s.scanTraces(ctx, aead, bucket, dir, "", want, mask, &scanned); err != nil {
+			return nil, err
+		}
 	}
+	if !slices.ContainsFunc(matches, func(m domain.MediaTraceMatch) bool { return m.Agree == m.Compared }) {
+		more, err := s.scanTraces(ctx, aead, bucket, domain.MediaTracePrefix, dir, want, mask, &scanned)
+		if err != nil {
+			return nil, err
+		}
+		matches = append(matches, more...)
+	}
+	slices.SortFunc(matches, func(a, b domain.MediaTraceMatch) int {
+		if d := (b.Agree - b.Compared) - (a.Agree - a.Compared); d != 0 {
+			return d
+		}
+		return int(b.IssuedAt - a.IssuedAt)
+	})
+	if len(matches) > limit {
+		matches = matches[:limit]
+	}
+	return matches, nil
+}
+
+// scanTraces returns the trace records under prefix (but those under
+// skip, already read) agreeing with the bits want of mask; scanned counts
+// the records read, bounded by maxTraceScan.
+func (s *service) scanTraces(ctx context.Context, aead cipher.AEAD, bucket, prefix, skip string, want, mask uint64, scanned *int) ([]domain.MediaTraceMatch, error) {
 	var matches []domain.MediaTraceMatch
 	in := domain.ListObjectsInput{Bucket: bucket, Prefix: prefix}
-	for scanned := 0; scanned < maxTraceScan; {
+	for *scanned < maxTraceScan {
 		page, err := s.deps.Objects.ListObjects(ctx, in)
 		if err != nil {
 			return nil, err
 		}
 		for _, o := range page.Objects {
-			scanned++
+			if skip != "" && strings.HasPrefix(o.Key, skip) {
+				continue
+			}
+			*scanned++
 			name := strings.TrimPrefix(o.Key, domain.MediaTracePrefix)
 			_, file, ok := strings.Cut(name, "/")
 			codeHex, _, ok2 := strings.Cut(file, ".")
@@ -194,15 +229,6 @@ func (s *service) Trace(ctx context.Context, bucket, read string, limit int) ([]
 			break
 		}
 		in.ContinuationToken = page.NextContinuationToken
-	}
-	slices.SortFunc(matches, func(a, b domain.MediaTraceMatch) int {
-		if d := (b.Agree - b.Compared) - (a.Agree - a.Compared); d != 0 {
-			return d
-		}
-		return int(b.IssuedAt - a.IssuedAt)
-	})
-	if len(matches) > limit {
-		matches = matches[:limit]
 	}
 	return matches, nil
 }

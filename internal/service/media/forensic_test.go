@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -171,8 +172,9 @@ func TestForensicSegments(t *testing.T) {
 }
 
 // TestForensicTrace: the trace record of a token is stored encrypted and
-// found back from the bits its streams carry; a record not sealed by the
-// deployment is ignored.
+// found back from the bits its streams carry, even with a wrong bit among
+// those naming its directory; a record not sealed by the deployment is
+// ignored.
 //
 // covers: S-OBJ-19
 func TestForensicTrace(t *testing.T) {
@@ -205,6 +207,31 @@ func TestForensicTrace(t *testing.T) {
 	assert.Equal(t, m.Compared, m.Agree)
 	assert.Equal(t, len(read), m.Compared)
 	assert.Len(t, m.Code, 16)
+
+	// A copy read whole with a wrong bit among the low 16, which name the
+	// directory of the records: the record is found all the same.
+	var code uint64
+	for _, k := range records {
+		if strings.HasSuffix(k, "."+sids[0]) {
+			_, file, _ := strings.Cut(strings.TrimPrefix(k, domain.MediaTracePrefix), "/")
+			code, err = strconv.ParseUint(file[:16], 16, 64)
+			require.NoError(t, err)
+		}
+	}
+	require.NotZero(t, code)
+	var whole strings.Builder
+	for i := range domain.MediaTraceBits {
+		bit := code >> i & 1
+		if i == 3 {
+			bit ^= 1
+		}
+		whole.WriteByte('0' + byte(bit))
+	}
+	matches, err = f.protected.Trace(ctx, "videos", whole.String(), 10)
+	require.NoError(t, err)
+	require.NotEmpty(t, matches, "a wrong bit in the directory")
+	assert.Equal(t, sids[0], matches[0].SessionID)
+	assert.Equal(t, domain.MediaTraceBits-1, matches[0].Agree)
 
 	_, err = f.protected.Trace(ctx, "videos", "???", 10)
 	require.ErrorIs(t, err, domain.ErrInvalidArgument)
