@@ -600,3 +600,7 @@ func copySourceErr(err error) error {
 	}
 	return marker.Err
 }
+
+// CopySourceError maps the failure to read the source of a copy as the
+// copy reports it (a decorator that reads the source first).
+func CopySourceError(err error) error { return copySourceErr(err) }

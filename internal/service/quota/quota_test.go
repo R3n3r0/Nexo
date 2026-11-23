@@ -254,7 +254,10 @@ func TestCopyObject(t *testing.T) {
 	}{
 		{name: "fits", srcSize: 50, walkSize: 40},
 		{name: "beyond the quota", srcSize: 70, walkSize: 40, wantErr: true},
-		{name: "source unreadable: the layer reports it", srcErr: domain.ErrObjectNotFound},
+		// A source that cannot be described fails the copy, which never
+		// runs without a reservation.
+		{name: "source missing", srcErr: domain.ErrObjectNotFound},
+		{name: "source unreadable", srcErr: domain.ErrReadQuorum},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -264,8 +267,8 @@ func TestCopyObject(t *testing.T) {
 			e.objects.EXPECT().GetObjectInfo(mock.Anything, "src", "a", object.GetObjectOptions{VersionID: "v1", SSECustomerKey: ckey}).
 				Return(domain.ObjectInfo{Size: tt.srcSize}, tt.srcErr)
 			in := object.CopyObjectInput{SrcBucket: "src", SrcKey: "a", SrcVersionID: "v1", SrcSSECustomerKey: ckey, DstBucket: bucket, DstKey: "b"}
-			if !tt.wantErr {
-				e.objects.EXPECT().CopyObject(mock.Anything, in).Return(domain.ObjectInfo{Size: tt.srcSize}, tt.srcErr)
+			if !tt.wantErr && tt.srcErr == nil {
+				e.objects.EXPECT().CopyObject(mock.Anything, in).Return(domain.ObjectInfo{Size: tt.srcSize}, nil)
 			}
 			_, err := e.svc.CopyObject(context.Background(), in)
 			switch {
@@ -278,6 +281,31 @@ func TestCopyObject(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestCopyObjectPartFailsClosed (S-BKT-09): a part copied from a source
+// that cannot be described, or out of its range, is refused without
+// reaching the layer; into a bucket without quota the source is not read.
+//
+// covers: S-BKT-09
+func TestCopyObjectPartFailsClosed(t *testing.T) {
+	e := newEnv(t, 100, nil)
+	ctx := context.Background()
+	in := object.CopyObjectPartInput{SrcBucket: "src", SrcKey: "a", DstBucket: bucket, DstKey: "k", UploadID: "u", PartNumber: 1}
+	e.objects.EXPECT().GetObjectInfo(mock.Anything, "src", "a", mock.Anything).Return(domain.ObjectInfo{}, domain.ErrReadQuorum).Once()
+	_, err := e.svc.CopyObjectPart(ctx, in)
+	require.ErrorIs(t, err, domain.ErrReadQuorum)
+
+	e.objects.EXPECT().GetObjectInfo(mock.Anything, "src", "b", mock.Anything).Return(domain.ObjectInfo{Size: 10}, nil).Once()
+	ranged := in
+	ranged.SrcKey, ranged.SrcRange = "b", &domain.Range{Start: 20, End: 30}
+	_, err = e.svc.CopyObjectPart(ctx, ranged)
+	require.ErrorIs(t, err, domain.ErrInvalidRange)
+
+	free := newEnv(t, 0, nil)
+	free.objects.EXPECT().CopyObjectPart(mock.Anything, in).Return(domain.Part{Number: 1}, nil).Once()
+	_, err = free.svc.CopyObjectPart(ctx, in)
+	require.NoError(t, err)
 }
 
 // expectParts makes the object layer accept the parts.

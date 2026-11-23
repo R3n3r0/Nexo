@@ -472,30 +472,38 @@ func max0(n int64) int64 {
 	return n
 }
 
-// sourceSize returns the size of the source of a copy (and of its range),
-// or ok false when the source cannot be described: the layer then
-// reports the failure itself.
-func (s *service) sourceSize(ctx context.Context, bucket, key, versionID string, ckey domain.SSECustomerKey, rng *domain.Range) (uint64, bool) {
+// sourceSize returns the size of the source of a copy (and of its range)
+// into a bucket with a quota. A source that cannot be described fails the
+// copy, as the layer reports it: a copy never runs without a reservation.
+func (s *service) sourceSize(ctx context.Context, bucket, key, versionID string, ckey domain.SSECustomerKey, rng *domain.Range) (uint64, error) {
 	info, err := s.GetObjectInfo(ctx, bucket, key, object.GetObjectOptions{VersionID: versionID, SSECustomerKey: ckey})
 	if err != nil {
-		return 0, false
+		return 0, object.CopySourceError(err)
 	}
 	size := info.Size
 	if rng != nil {
 		_, length, err := rng.Resolve(info.Size)
 		if err != nil {
-			return 0, false
+			return 0, domain.NewS3Error(domain.ErrInvalidRange, "InvalidRange",
+				fmt.Sprintf("The x-amz-copy-source-range value is not within the %d bytes of the source.", info.Size))
 		}
 		size = length
 	}
-	return uint64(max0(size)), true // #nosec G115 -- max0 returns a non-negative size
+	return uint64(max0(size)), nil // #nosec G115 -- max0 returns a non-negative size
 }
 
 // CopyObject implements object.Service.
 func (s *service) CopyObject(ctx context.Context, in object.CopyObjectInput) (domain.ObjectInfo, error) {
-	size, ok := s.sourceSize(ctx, in.SrcBucket, in.SrcKey, in.SrcVersionID, in.SrcSSECustomerKey, nil)
-	if !ok {
+	quota, err := s.quotaOf(ctx, in.DstBucket)
+	if err != nil {
+		return domain.ObjectInfo{}, err
+	}
+	if quota == 0 {
 		return s.Service.CopyObject(ctx, in)
+	}
+	size, err := s.sourceSize(ctx, in.SrcBucket, in.SrcKey, in.SrcVersionID, in.SrcSSECustomerKey, nil)
+	if err != nil {
+		return domain.ObjectInfo{}, err
 	}
 	res, err := s.reserve(ctx, in.DstBucket, in.DstKey, size)
 	if err != nil {
@@ -544,9 +552,16 @@ func (s *service) PutObjectPart(ctx context.Context, in object.PutObjectPartInpu
 
 // CopyObjectPart implements object.Service.
 func (s *service) CopyObjectPart(ctx context.Context, in object.CopyObjectPartInput) (domain.Part, error) {
-	size, ok := s.sourceSize(ctx, in.SrcBucket, in.SrcKey, in.SrcVersionID, in.SrcSSECustomerKey, in.SrcRange)
-	if !ok {
+	quota, err := s.quotaOf(ctx, in.DstBucket)
+	if err != nil {
+		return domain.Part{}, err
+	}
+	if quota == 0 {
 		return s.Service.CopyObjectPart(ctx, in)
+	}
+	size, err := s.sourceSize(ctx, in.SrcBucket, in.SrcKey, in.SrcVersionID, in.SrcSSECustomerKey, in.SrcRange)
+	if err != nil {
+		return domain.Part{}, err
 	}
 	res, err := s.reserve(ctx, in.DstBucket, "", size)
 	if err != nil {
