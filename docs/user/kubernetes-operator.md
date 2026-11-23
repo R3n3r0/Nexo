@@ -105,8 +105,15 @@ template changed (a new image, new settings).
   nodes of different major versions do not form a cluster.
 
 What every node must share is always changed on every pod together, whatever the strategy: the topology
-(a new pool) and the content of the credentials and KMS Secrets. Changing the root credentials therefore
-restarts the whole cluster.
+(a new pool), the root user and the KMS Secret.
+
+The **root password cannot be changed** once the cluster exists: it derives the key of the IAM store and of
+the sealed data on the drives, and a node started with another password refuses to start (wrong key); Nexo
+has no re-key yet. The operator records the password of every pool (a salted hash on its StatefulSet) and
+refuses a new one in the credentials Secret: phase `Invalid`, condition `Degraded` with reason
+`InvalidSpec`, a `RootPasswordChanged` event, and no pod replaced. Restore the previous value of the Secret
+to resume: the running pods keep working, but a pod restarted with the new password mounted would not
+start.
 
 The orchestrated update of the binary (`nexoctl admin update`) does not apply on Kubernetes: the image is the
 binary, change `spec.image` instead.

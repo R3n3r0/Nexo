@@ -12,8 +12,10 @@ request is denied.
 - Use it only for administration: for applications create users or access keys with the minimum permissions.
 - `nexoctl admin config set local api root_access=off` prevents the use of the root credentials on the S3
   API (the console and the Admin API stay reachable, so it can always be turned back on).
-- Changing the root password requires restarting every node with the new value; the root credentials also
-  sign the tokens between nodes and encrypt the IAM export.
+- The root password cannot be changed once the deployment holds data: it derives the key of the IAM store
+  and of the sealed data on the drives, and a node started with another password refuses to start (wrong
+  key). There is no re-key yet: choose it at installation and keep it. The root credentials also sign the
+  tokens between nodes and encrypt the IAM export.
 
 ## Users and groups
 

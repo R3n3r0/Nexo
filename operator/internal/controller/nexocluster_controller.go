@@ -133,7 +133,10 @@ func (r *Reconciler) reconcile(ctx context.Context, c *nexov1.NexoCluster) (ctrl
 			return ctrl.Result{}, err
 		}
 	}
-	shared := sharedHash(c, creds, kms)
+	shared, rootPassword := sharedHash(c, creds, kms), rootPasswordHash(c, creds)
+	if err := r.checkRootPassword(ctx, c, rootPassword); err != nil {
+		return ctrl.Result{}, err
+	}
 
 	if err := r.apply(ctx, c, headlessService(c)); err != nil {
 		return ctrl.Result{}, err
@@ -149,7 +152,7 @@ func (r *Reconciler) reconcile(ctx context.Context, c *nexov1.NexoCluster) (ctrl
 	}
 	desired := map[string]string{}
 	for _, p := range c.Spec.Pools {
-		sts := statefulSet(c, p, shared)
+		sts := statefulSet(c, p, shared, rootPassword)
 		desired[p.Name] = sts.Spec.Template.Annotations[annotationTemplate]
 		if err := r.apply(ctx, c, sts); err != nil {
 			return ctrl.Result{}, err
@@ -328,6 +331,33 @@ func (r *Reconciler) deletePod(ctx context.Context, c *nexov1.NexoCluster, pod *
 	return nil
 }
 
+// checkRootPassword refuses a root password other than the one the existing
+// pools were started with: the nodes would not open their IAM store and
+// sealed data with it (ErrWrongKey) and there is no re-key, so replacing the
+// pods would only take the whole cluster down. Nothing is applied and the
+// running pods are left alone until the previous password is restored. A
+// StatefulSet without the annotation (created by an older operator) takes
+// the current password.
+func (r *Reconciler) checkRootPassword(ctx context.Context, c *nexov1.NexoCluster, hash string) error {
+	for _, p := range c.Spec.Pools {
+		sts := &appsv1.StatefulSet{}
+		if err := r.Get(ctx, types.NamespacedName{Namespace: c.Namespace, Name: poolName(c, p)}, sts); err != nil {
+			if apierrors.IsNotFound(err) {
+				continue
+			}
+			return err
+		}
+		if was, ok := sts.Annotations[annotationRootPassword]; ok && was != hash {
+			r.event(c, corev1.EventTypeWarning, "RootPasswordChanged", "Reconcile",
+				"the root password of Secret %s changed: restore the previous one", c.Spec.Credentials.SecretName)
+			return fmt.Errorf("%w: the root password in Secret %s differs from the one the cluster was initialised with: "+
+				"the nodes cannot open their data with another root password (no re-key), so the pods are not replaced; "+
+				"restore the previous value of the Secret", errInvalid, c.Spec.Credentials.SecretName)
+		}
+	}
+	return nil
+}
+
 // apply creates or updates an object owned by the cluster. The claims of an
 // existing StatefulSet are immutable: only its template and replicas change.
 func (r *Reconciler) apply(ctx context.Context, c *nexov1.NexoCluster, want client.Object) error {
@@ -361,6 +391,16 @@ func (r *Reconciler) apply(ctx context.Context, c *nexov1.NexoCluster, want clie
 			labels[k] = v
 		}
 		cur.SetLabels(labels)
+		if len(want.GetAnnotations()) > 0 {
+			annotations := cur.GetAnnotations()
+			if annotations == nil {
+				annotations = map[string]string{}
+			}
+			for k, v := range want.GetAnnotations() {
+				annotations[k] = v
+			}
+			cur.SetAnnotations(annotations)
+		}
 		return controllerutil.SetControllerReference(c, cur, r.Scheme)
 	})
 	if err != nil {

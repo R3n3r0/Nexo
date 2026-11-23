@@ -107,8 +107,15 @@ template è cambiato (una nuova immagine, nuove impostazioni).
   **versione major**: nodi di versioni major diverse non formano un cluster.
 
 Ciò che tutti i nodi devono condividere cambia sempre su tutti i pod insieme, qualunque sia la strategia: la
-topologia (un nuovo pool) e il contenuto dei Secret delle credenziali e del KMS. Cambiare le credenziali root
-riavvia quindi l'intero cluster.
+topologia (un nuovo pool), l'utente root e il Secret del KMS.
+
+La **password root non si può cambiare** una volta creato il cluster: deriva la chiave dello store IAM e dei
+dati sigillati sui dischi, e un nodo avviato con un'altra password rifiuta di partire (chiave errata); Nexo
+non ha ancora un re-key. L'operatore registra la password di ogni pool (un hash con salt sul suo
+StatefulSet) e rifiuta una password nuova nel Secret delle credenziali: fase `Invalid`, condizione
+`Degraded` con motivo `InvalidSpec`, un evento `RootPasswordChanged`, e nessun pod sostituito. Ripristina il
+valore precedente del Secret per riprendere: i pod in esecuzione continuano a funzionare, ma un pod
+riavviato con la nuova password montata non partirebbe.
 
 L'aggiornamento orchestrato del binario (`nexoctl admin update`) non si applica su Kubernetes: l'immagine è il
 binario, cambia invece `spec.image`.

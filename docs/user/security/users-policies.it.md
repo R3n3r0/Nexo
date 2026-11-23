@@ -11,8 +11,10 @@ della bucket policy o delle [regole di accesso](access-rules.md)), altrimenti la
 - Usalo solo per amministrare: per le applicazioni crea utenti o access key con i permessi minimi.
 - `nexoctl admin config set local api root_access=off` impedisce l'uso delle credenziali root sull'API
   S3 (la console e l'Admin API restano accessibili, così si può sempre riattivare).
-- Cambiare la password root richiede di riavviare tutti i nodi con il nuovo valore; le credenziali root
-  firmano anche i token tra i nodi e cifrano l'export IAM.
+- La password root non si può cambiare quando il deployment contiene dati: deriva la chiave dello store IAM
+  e dei dati sigillati sui dischi, e un nodo avviato con un'altra password rifiuta di partire (chiave
+  errata). Non esiste ancora un re-key: sceglila all'installazione e conservala. Le credenziali root firmano
+  anche i token tra i nodi e cifrano l'export IAM.
 
 ## Utenti e gruppi
 

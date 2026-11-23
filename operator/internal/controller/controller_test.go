@@ -326,6 +326,71 @@ func TestOperatorAllAtOnce(t *testing.T) {
 	assert.Empty(t, h.pods())
 }
 
+// TestOperatorRefusesRootPasswordChange (S-OPS-16): the root password keys
+// the IAM store and the sealed data of the nodes and cannot be re-keyed, so
+// a new password in the Secret of an initialised cluster is refused (phase
+// Invalid, Degraded InvalidSpec) without replacing any pod; restoring the
+// previous one resumes. A new root user is a normal change of what the nodes
+// share.
+//
+// covers: S-OPS-16
+func TestOperatorRefusesRootPasswordChange(t *testing.T) {
+	h := newHarness(t)
+	h.secret("creds", map[string]string{"root-user": "admin", "root-password": "secret-password"})
+	h.create(pool("p0", 4))
+	h.reconcile()
+	h.startPods()
+	h.health.set(healthy(4))
+	h.reconcile()
+	before := h.pods()
+	require.Len(t, before, 4)
+	sts := &appsv1.StatefulSet{}
+	require.NoError(t, k8s.Get(h.ctx, types.NamespacedName{Namespace: h.ns, Name: "lake-p0"}, sts))
+	tpl := sts.Spec.Template.Annotations[annotationTemplate]
+	require.NotEmpty(t, sts.Annotations[annotationRootPassword])
+
+	setPassword := func(password string) {
+		s := &corev1.Secret{}
+		require.NoError(t, k8s.Get(h.ctx, types.NamespacedName{Namespace: h.ns, Name: "creds"}, s))
+		s.Data["root-password"] = []byte(password)
+		require.NoError(t, k8s.Update(h.ctx, s))
+	}
+	setPassword("another-password")
+	h.reconcile()
+	c := h.cluster()
+	assert.Equal(t, nexov1.PhaseInvalid, c.Status.Phase)
+	degraded := meta.FindStatusCondition(c.Status.Conditions, nexov1.ConditionDegraded)
+	require.NotNil(t, degraded)
+	assert.Equal(t, metav1.ConditionTrue, degraded.Status)
+	assert.Equal(t, "InvalidSpec", degraded.Reason)
+	assert.Contains(t, degraded.Message, "root password in Secret creds differs")
+	assert.Equal(t, before, h.pods(), "no pod replaced")
+	require.NoError(t, k8s.Get(h.ctx, types.NamespacedName{Namespace: h.ns, Name: "lake-p0"}, sts))
+	assert.Equal(t, tpl, sts.Spec.Template.Annotations[annotationTemplate], "the template is not updated")
+
+	setPassword("secret-password")
+	h.reconcile()
+	assert.Equal(t, nexov1.PhaseReady, h.cluster().Status.Phase)
+	assert.Equal(t, before, h.pods())
+
+	// A StatefulSet of an older operator, without the annotation, takes the
+	// current password.
+	require.NoError(t, k8s.Get(h.ctx, types.NamespacedName{Namespace: h.ns, Name: "lake-p0"}, sts))
+	delete(sts.Annotations, annotationRootPassword)
+	require.NoError(t, k8s.Update(h.ctx, sts))
+	h.reconcile()
+	assert.Equal(t, nexov1.PhaseReady, h.cluster().Status.Phase)
+	require.NoError(t, k8s.Get(h.ctx, types.NamespacedName{Namespace: h.ns, Name: "lake-p0"}, sts))
+	assert.NotEmpty(t, sts.Annotations[annotationRootPassword])
+
+	s := &corev1.Secret{}
+	require.NoError(t, k8s.Get(h.ctx, types.NamespacedName{Namespace: h.ns, Name: "creds"}, s))
+	s.Data["root-user"] = []byte("root")
+	require.NoError(t, k8s.Update(h.ctx, s))
+	h.reconcile()
+	assert.Empty(t, h.pods(), "a new root user restarts every pod together")
+}
+
 // TestOperatorProtectsPools (S-OPS-16): the API refuses to resize a pool;
 // the operator refuses to drop a pool that is not confirmed decommissioned,
 // and removes a confirmed one by deleting its StatefulSet only (its claims
