@@ -365,7 +365,9 @@ jobs:
         run: |
           set -eux
           version="${GITHUB_REF_NAME#v}"
-          helm lint --strict deploy/helm/nexo
+          # helm lint cannot read the cluster: without a root password the
+          # chart refuses to render (deploy/helm/check.sh).
+          helm lint --strict deploy/helm/nexo --set auth.rootPassword=ci-password-123
           helm package deploy/helm/nexo --version "$version" --app-version "$GITHUB_REF_NAME" -d chart
           chart="chart/nexo-${version}.tgz"
           cosign sign-blob --yes --bundle "${chart}.sigstore.json" "$chart"

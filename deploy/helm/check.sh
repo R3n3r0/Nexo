@@ -40,8 +40,15 @@ if ! tar -tzf "$pkg"/nexo-*.tgz | grep -qx 'nexo/LICENSE'; then
     exit 1
 fi
 
+# helm template and helm lint cannot read the cluster: without
+# auth.rootPassword or auth.existingSecret the chart refuses to render (a
+# password generated at every rendering would lock the nodes out of their
+# data), so every rendering of the defaults passes one.
+pw="--set auth.rootPassword=ci-password-123"
+
 render() {
-    "$HELM" template nexo "$CHART" --namespace storage --kube-version "$KUBE_LATEST" "$@"
+    # shellcheck disable=SC2086 # $pw is two words
+    "$HELM" template nexo "$CHART" --namespace storage --kube-version "$KUBE_LATEST" $pw "$@"
 }
 
 # expect DESCRIPTION TEXT [helm template args...]: the rendering contains TEXT.
@@ -65,8 +72,10 @@ for values in "$@"; do
     name=${name:-defaults}
     for k in $KUBE_VERSIONS; do
         echo "== $name, Kubernetes $k"
-        "$HELM" lint --strict --kube-version "$k" "$CHART" ${values:+-f "$values"}
-        "$HELM" template nexo "$CHART" --namespace storage --kube-version "$k" ${values:+-f "$values"} >"$out"
+        # shellcheck disable=SC2086 # $pw is two words
+        "$HELM" lint --strict --kube-version "$k" "$CHART" $pw ${values:+-f "$values"}
+        # shellcheck disable=SC2086
+        "$HELM" template nexo "$CHART" --namespace storage --kube-version "$k" $pw ${values:+-f "$values"} >"$out"
         if [ -n "$KUBECONFORM" ]; then
             "$KUBECONFORM" -strict -summary -kubernetes-version "$k" \
                 -schema-location default -schema-location "$CRDS" - <"$out"
@@ -108,6 +117,20 @@ if grep -q "media-worker" "$out"; then
     echo "chart: the media worker is rendered without mediaWorker.enabled" >&2
     exit 1
 fi
+
+# No root password and no cluster to keep a generated one: the rendering
+# fails and says what to set; an existing Secret needs no password.
+if "$HELM" template nexo "$CHART" --namespace storage --kube-version "$KUBE_LATEST" >"$out" 2>&1; then
+    echo "chart: rendered without auth.rootPassword and without the cluster" >&2
+    exit 1
+fi
+if ! grep -qF "set auth.rootPassword or auth.existingSecret" "$out"; then
+    echo "chart: no explicit message for a missing auth.rootPassword:" >&2
+    cat "$out" >&2
+    exit 1
+fi
+"$HELM" template nexo "$CHART" --namespace storage --kube-version "$KUBE_LATEST" \
+    --set auth.existingSecret=nexo-root >/dev/null
 
 # Invalid values must fail the rendering with an explicit message.
 for args in "mode=cluster" "mode=distributed,distributed.replicas=1" \

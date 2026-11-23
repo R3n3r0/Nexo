@@ -93,7 +93,13 @@ app.kubernetes.io/component: helm-test
 
 {{/*
 Root password of the chart Secret: the value, else the one of the Secret
-already installed (kept on upgrades), else a random one.
+already installed (kept on upgrades), else a random one. The random one
+needs lookup to reach the cluster: helm template, helm lint, a client-side
+--dry-run and GitOps renderers (Argo CD) get an empty lookup and would
+generate a new password at every rendering, and a node started with another
+root password cannot open its IAM store (ErrWrongKey). The list of the
+Secrets of the namespace tells the two apart: with the cluster it is a
+SecretList (empty items when there is none), without it an empty dict.
 */}}
 {{- define "nexo.rootPassword" -}}
 {{- if .Values.auth.rootPassword }}
@@ -102,8 +108,10 @@ already installed (kept on upgrades), else a random one.
 {{- $existing := lookup "v1" "Secret" .Release.Namespace (include "nexo.fullname" .) }}
 {{- if and $existing (index ($existing.data | default dict) "root-password") }}
 {{- index $existing.data "root-password" | b64dec }}
-{{- else }}
+{{- else if lookup "v1" "Secret" .Release.Namespace "" }}
 {{- randAlphaNum 32 }}
+{{- else }}
+{{- fail "auth.rootPassword is empty and the cluster cannot be read to keep the generated one (helm template, helm lint, --dry-run, Argo CD or another GitOps renderer): set auth.rootPassword or auth.existingSecret" }}
 {{- end }}
 {{- end }}
 {{- end }}
@@ -201,7 +209,7 @@ and spreads evenly on its nodes (internal/service/topology/sets.go).
 {{- fail "auth.rootUser must have at least 3 characters" }}
 {{- end }}
 {{- if and (not .Values.auth.existingSecret) .Values.auth.rootPassword (lt (len .Values.auth.rootPassword) 8) }}
-{{- fail "auth.rootPassword must have at least 8 characters (or be empty to generate one)" }}
+{{- fail "auth.rootPassword must have at least 8 characters (or be empty to generate one at helm install)" }}
 {{- end }}
 {{- if and .Values.tls.enabled (not .Values.tls.secretName) }}
 {{- fail "tls.enabled requires tls.secretName (a kubernetes.io/tls Secret)" }}
