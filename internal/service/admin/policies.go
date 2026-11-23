@@ -85,16 +85,13 @@ func (m *policyManager) Save(ctx context.Context, in SavePolicyInput) (*policy.N
 	if err != nil {
 		return nil, err
 	}
+	// A creation never replaces a policy, even one created concurrently:
+	// the store decides atomically.
+	save := m.deps.Policy.SetPolicy
 	if in.Create {
-		_, err := m.deps.Policy.GetPolicy(ctx, in.Name)
-		switch {
-		case err == nil:
-			return nil, fmt.Errorf("%w: policy %q already exists", domain.ErrConflict, in.Name)
-		case !errors.Is(err, domain.ErrPolicyNotFound):
-			return nil, err
-		}
+		save = m.deps.Policy.CreatePolicy
 	}
-	if err := m.deps.Policy.SetPolicy(ctx, in.Name, doc); err != nil {
+	if err := save(ctx, in.Name, doc); err != nil {
 		return nil, err
 	}
 	m.deps.Logger.InfoContext(ctx, "admin: policy saved", "policy", in.Name)

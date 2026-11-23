@@ -57,6 +57,11 @@ func TestCoherenceBroadcastsWrites(t *testing.T) {
 			s.EXPECT().Set(mock.Anything, policy.Named{Name: "readers"}).Return(nil)
 			return c.PolicyStore(s).Set(ctx, policy.Named{Name: "readers"})
 		}},
+		{name: "policy creation", event: cluster.Event{Kind: cluster.EventPolicy, Name: "readers"}, write: func(t *testing.T, c cluster.Coherence) error {
+			s := policymock.NewSharedStore(t)
+			s.EXPECT().Create(mock.Anything, policy.Named{Name: "readers"}).Return(nil)
+			return c.PolicyStore(s).Create(ctx, policy.Named{Name: "readers"})
+		}},
 		{name: "policy removal", event: cluster.Event{Kind: cluster.EventPolicy, Name: "readers"}, write: func(t *testing.T, c cluster.Coherence) error {
 			s := policymock.NewSharedStore(t)
 			s.EXPECT().Delete(mock.Anything, "readers").Return(nil)

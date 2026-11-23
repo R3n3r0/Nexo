@@ -133,6 +133,54 @@ func (_c *Service_Attach_Call) RunAndReturn(run func(context.Context, policy.Att
 	return _c
 }
 
+// CreatePolicy provides a mock function with given fields: ctx, name, p
+func (_m *Service) CreatePolicy(ctx context.Context, name string, p *domain.Policy) error {
+	ret := _m.Called(ctx, name, p)
+
+	if len(ret) == 0 {
+		panic("no return value specified for CreatePolicy")
+	}
+
+	var r0 error
+	if rf, ok := ret.Get(0).(func(context.Context, string, *domain.Policy) error); ok {
+		r0 = rf(ctx, name, p)
+	} else {
+		r0 = ret.Error(0)
+	}
+
+	return r0
+}
+
+// Service_CreatePolicy_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CreatePolicy'
+type Service_CreatePolicy_Call struct {
+	*mock.Call
+}
+
+// CreatePolicy is a helper method to define mock.On call
+//   - ctx context.Context
+//   - name string
+//   - p *domain.Policy
+func (_e *Service_Expecter) CreatePolicy(ctx interface{}, name interface{}, p interface{}) *Service_CreatePolicy_Call {
+	return &Service_CreatePolicy_Call{Call: _e.mock.On("CreatePolicy", ctx, name, p)}
+}
+
+func (_c *Service_CreatePolicy_Call) Run(run func(ctx context.Context, name string, p *domain.Policy)) *Service_CreatePolicy_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(string), args[2].(*domain.Policy))
+	})
+	return _c
+}
+
+func (_c *Service_CreatePolicy_Call) Return(_a0 error) *Service_CreatePolicy_Call {
+	_c.Call.Return(_a0)
+	return _c
+}
+
+func (_c *Service_CreatePolicy_Call) RunAndReturn(run func(context.Context, string, *domain.Policy) error) *Service_CreatePolicy_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // DeletePolicy provides a mock function with given fields: ctx, name
 func (_m *Service) DeletePolicy(ctx context.Context, name string) error {
 	ret := _m.Called(ctx, name)

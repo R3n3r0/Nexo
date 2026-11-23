@@ -55,6 +55,22 @@ func (m *memoryStore) Set(_ context.Context, p Named) error {
 	return nil
 }
 
+// Create implements PolicyStore.
+func (m *memoryStore) Create(_ context.Context, p Named) error {
+	if !validPolicyName(p.Name) || p.Policy == nil {
+		return fmt.Errorf("%w: policy store: invalid policy %q", domain.ErrInvalidArgument, p.Name)
+	}
+	p.Policy = clonePolicy(p.Policy)
+	p.BuiltIn = false
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.policies[p.Name]; ok {
+		return fmt.Errorf("%w: policy %q already exists", domain.ErrConflict, p.Name)
+	}
+	m.policies[p.Name] = p
+	return nil
+}
+
 // Delete implements PolicyStore.
 func (m *memoryStore) Delete(_ context.Context, name string) error {
 	m.mu.Lock()

@@ -2,6 +2,9 @@ package policy_test
 
 import (
 	"context"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -281,4 +284,69 @@ func TestMemoryStore(t *testing.T) {
 	require.NoError(t, st.SetAttached(ctx, alice, nil))
 	all, _ = st.ListAttached(ctx, policy.EntityUser)
 	assert.Empty(t, all)
+}
+
+// TestCreatePolicy: a creation never replaces a policy (regression: POST
+// /policies checked the name, then stored, so two admins creating the same
+// name both succeeded and the second silently replaced the first).
+func TestCreatePolicy(t *testing.T) {
+	ctx := context.Background()
+	d := mustPolicy(t, doc(`{"Effect":"Allow","Action":"s3:GetObject","Resource":"*"}`))
+	d2 := mustPolicy(t, doc(`{"Effect":"Allow","Action":"s3:PutObject","Resource":"*"}`))
+
+	files, err := policy.NewFileStore(filepath.Join(t.TempDir(), "policies-root"))
+	require.NoError(t, err)
+	docs, err := policy.NewDocsStore(newDocs(t, 4))
+	require.NoError(t, err)
+	for name, st := range map[string]policy.PolicyStore{"memory": policy.NewMemoryStore(), "file": files, "docs": docs} {
+		t.Run(name, func(t *testing.T) {
+			assert.ErrorIs(t, st.Create(ctx, policy.Named{Name: "bad name", Policy: d}), domain.ErrInvalidArgument)
+			require.NoError(t, st.Create(ctx, policy.Named{Name: "p", Policy: d}))
+			assert.ErrorIs(t, st.Create(ctx, policy.Named{Name: "p", Policy: d2}), domain.ErrConflict)
+			got, err := st.Get(ctx, "p")
+			require.NoError(t, err)
+			assert.Equal(t, d, got.Policy, "the first creation is kept")
+
+			// Concurrent creations: exactly one wins.
+			var wins atomic.Int32
+			var wg sync.WaitGroup
+			for range 8 {
+				wg.Go(func() {
+					if st.Create(ctx, policy.Named{Name: "race", Policy: d}) == nil {
+						wins.Add(1)
+					}
+				})
+			}
+			wg.Wait()
+			assert.Equal(t, int32(1), wins.Load())
+		})
+	}
+
+	t.Run("docs: created by another node", func(t *testing.T) {
+		shared := newDocs(t, 4)
+		a, err := policy.NewDocsStore(shared)
+		require.NoError(t, err)
+		b, err := policy.NewDocsStore(shared)
+		require.NoError(t, err)
+		_, err = b.List(ctx) // b caches the empty set
+		require.NoError(t, err)
+		require.NoError(t, a.Create(ctx, policy.Named{Name: "p", Policy: d}))
+		assert.ErrorIs(t, b.Create(ctx, policy.Named{Name: "p", Policy: d2}), domain.ErrConflict)
+		got, err := b.Get(ctx, "p")
+		require.NoError(t, err)
+		assert.Equal(t, d, got.Policy, "the refusal reloads the cache")
+	})
+
+	t.Run("engine", func(t *testing.T) {
+		svc, _ := newEngine(t)
+		assert.ErrorIs(t, svc.CreatePolicy(ctx, "readonly", d), domain.ErrConflict, "built-in")
+		assert.ErrorIs(t, svc.CreatePolicy(ctx, "bad name!", d), domain.ErrInvalidArgument)
+		withPrincipal := mustPolicy(t, doc(`{"Effect":"Allow","Principal":"*","Action":"s3:GetObject","Resource":"*"}`))
+		assert.ErrorIs(t, svc.CreatePolicy(ctx, "x", withPrincipal), domain.ErrMalformedPolicy)
+		require.NoError(t, svc.CreatePolicy(ctx, "p", d))
+		assert.ErrorIs(t, svc.CreatePolicy(ctx, "p", d2), domain.ErrConflict)
+		got, err := svc.GetPolicy(ctx, "p")
+		require.NoError(t, err)
+		assert.Equal(t, d, got)
+	})
 }

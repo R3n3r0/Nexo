@@ -144,6 +144,28 @@ func (s *service) SetPolicy(ctx context.Context, name string, p *domain.Policy) 
 	return nil
 }
 
+// CreatePolicy implements Service: SetPolicy, but the store creates the
+// policy only when the name is free (PolicyStore.Create).
+func (s *service) CreatePolicy(ctx context.Context, name string, p *domain.Policy) error {
+	if _, ok := s.builtins[name]; ok {
+		return fmt.Errorf("%w: policy %q already exists", domain.ErrConflict, name)
+	}
+	if !validPolicyName(name) {
+		return fmt.Errorf("%w: invalid policy name %q", domain.ErrInvalidArgument, name)
+	}
+	if err := s.Validate(ctx, p); err != nil {
+		return err
+	}
+	if err := validateIdentityRules(p); err != nil {
+		return err
+	}
+	named := Named{Name: name, Policy: clonePolicy(p), UpdatedAt: s.deps.Clock.Now().UTC()}
+	if err := s.deps.Store.Create(ctx, named); err != nil {
+		return fmt.Errorf("policy: create %s: %w", name, err)
+	}
+	return nil
+}
+
 // GetPolicy implements Service.
 func (s *service) GetPolicy(ctx context.Context, name string) (*domain.Policy, error) {
 	named, err := s.lookup(ctx, name)

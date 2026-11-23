@@ -81,6 +81,53 @@ func (_c *SharedStore_Attached_Call) RunAndReturn(run func(context.Context, poli
 	return _c
 }
 
+// Create provides a mock function with given fields: ctx, p
+func (_m *SharedStore) Create(ctx context.Context, p policy.Named) error {
+	ret := _m.Called(ctx, p)
+
+	if len(ret) == 0 {
+		panic("no return value specified for Create")
+	}
+
+	var r0 error
+	if rf, ok := ret.Get(0).(func(context.Context, policy.Named) error); ok {
+		r0 = rf(ctx, p)
+	} else {
+		r0 = ret.Error(0)
+	}
+
+	return r0
+}
+
+// SharedStore_Create_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Create'
+type SharedStore_Create_Call struct {
+	*mock.Call
+}
+
+// Create is a helper method to define mock.On call
+//   - ctx context.Context
+//   - p policy.Named
+func (_e *SharedStore_Expecter) Create(ctx interface{}, p interface{}) *SharedStore_Create_Call {
+	return &SharedStore_Create_Call{Call: _e.mock.On("Create", ctx, p)}
+}
+
+func (_c *SharedStore_Create_Call) Run(run func(ctx context.Context, p policy.Named)) *SharedStore_Create_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(policy.Named))
+	})
+	return _c
+}
+
+func (_c *SharedStore_Create_Call) Return(_a0 error) *SharedStore_Create_Call {
+	_c.Call.Return(_a0)
+	return _c
+}
+
+func (_c *SharedStore_Create_Call) RunAndReturn(run func(context.Context, policy.Named) error) *SharedStore_Create_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // Delete provides a mock function with given fields: ctx, name
 func (_m *SharedStore) Delete(ctx context.Context, name string) error {
 	ret := _m.Called(ctx, name)

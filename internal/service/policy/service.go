@@ -234,6 +234,9 @@ type PolicyStore interface {
 	Get(ctx context.Context, name string) (Named, error)
 	// Set creates or replaces the policy named p.Name.
 	Set(ctx context.Context, p Named) error
+	// Create creates the policy named p.Name only when no policy has that
+	// name, atomically: domain.ErrConflict when one exists.
+	Create(ctx context.Context, p Named) error
 	// Delete removes a named policy; domain.ErrPolicyNotFound when missing.
 	Delete(ctx context.Context, name string) error
 	// List returns every stored policy, sorted by name.
@@ -533,6 +536,10 @@ type Service interface {
 	// read-only (domain.ErrInvalidArgument) and identity policies may not
 	// name a Principal.
 	SetPolicy(ctx context.Context, name string, p *domain.Policy) error
+	// CreatePolicy is SetPolicy for a new name only: an existing policy
+	// (built-in or stored) is domain.ErrConflict, decided atomically by
+	// the store (PolicyStore.Create).
+	CreatePolicy(ctx context.Context, name string, p *domain.Policy) error
 	// GetPolicy returns a copy of a named policy (built-in or stored), or
 	// domain.ErrPolicyNotFound.
 	GetPolicy(ctx context.Context, name string) (*domain.Policy, error)
