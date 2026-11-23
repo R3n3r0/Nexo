@@ -146,7 +146,9 @@ func TestIssueValidation(t *testing.T) {
 
 // TestRevocation: a revoked token, or every token of a revoked viewer,
 // stops playing on every node (after the refresh of the other node); a
-// token issued after the revocation of its viewer plays.
+// token issued after the revocation of its viewer plays; revoking a
+// session in a bucket leaves the token of another bucket alone, a
+// revocation stored before (by session id alone) still applies.
 //
 // covers: S-OBJ-17
 func TestRevocation(t *testing.T) {
@@ -167,7 +169,9 @@ func TestRevocation(t *testing.T) {
 	a, b := issue("alice"), issue("bob")
 	require.NoError(t, verify(node2, a), "node2 caches the revocations")
 
-	require.NoError(t, node1.Revoke(ctx, a.Claims.SessionID))
+	require.NoError(t, node1.Revoke(ctx, "other", a.Claims.SessionID))
+	require.NoError(t, verify(node1, a), "revoked in another bucket")
+	require.NoError(t, node1.Revoke(ctx, "lms", a.Claims.SessionID))
 	require.ErrorIs(t, verify(node1, a), domain.ErrAccessDenied)
 	clk.Advance(playback.DefaultRefresh)
 	require.ErrorIs(t, verify(node2, a), domain.ErrAccessDenied, "node2 after its refresh")
@@ -179,7 +183,15 @@ func TestRevocation(t *testing.T) {
 	clk.Advance(time.Second)
 	require.NoError(t, verify(node2, issue("bob")), "a token issued afterwards")
 
-	require.ErrorIs(t, node1.Revoke(ctx, "../x"), domain.ErrInvalidArgument)
+	require.ErrorIs(t, node1.Revoke(ctx, "lms", "../x"), domain.ErrInvalidArgument)
+	require.ErrorIs(t, node1.Revoke(ctx, "", a.Claims.SessionID), domain.ErrInvalidArgument)
+
+	legacy := issue("carol")
+	stored, err := json.Marshal(map[string]int64{"exp": clk.Now().Add(time.Hour).Unix()})
+	require.NoError(t, err)
+	require.NoError(t, docs.Put(ctx, "media/playback/revoked/"+legacy.Claims.SessionID, stored))
+	clk.Advance(playback.DefaultRefresh)
+	require.ErrorIs(t, verify(node2, legacy), domain.ErrAccessDenied, "a revocation stored before")
 }
 
 // TestSessions: a new stream of a viewer beyond MaxSessions replaces the

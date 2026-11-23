@@ -89,8 +89,9 @@ type service struct {
 	keys metrics.Counter
 
 	mu sync.Mutex
-	// revoked are the revoked sessions (expiry) and subjects (revoked
-	// before), loaded from the store at most every opts.refresh.
+	// revoked are the revoked sessions (expiry), by revocationID, and
+	// subjects (revoked before), loaded from the store at most every
+	// opts.refresh.
 	revoked     map[string]time.Time
 	subjects    map[string]time.Time
 	revokedLoad time.Time
@@ -303,6 +304,11 @@ func subjectID(parts ...string) string {
 	return hex.EncodeToString(sum[:16])
 }
 
+// revocationID names the revocation of a session of a bucket in the
+// documents. The revocations stored before were named by the session id
+// alone and apply to every bucket.
+func revocationID(bucket, sessionID string) string { return subjectID(bucket, sessionID) }
+
 // isRevoked reports whether the token was revoked, alone or with its
 // viewer. A store failure fails closed.
 func (s *service) isRevoked(ctx context.Context, c *Claims, now time.Time) (bool, error) {
@@ -311,6 +317,9 @@ func (s *service) isRevoked(ctx context.Context, c *Claims, now time.Time) (bool
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if _, ok := s.revoked[revocationID(c.Bucket, c.SessionID)]; ok {
+		return true, nil
+	}
 	if _, ok := s.revoked[c.SessionID]; ok {
 		return true, nil
 	}
@@ -368,16 +377,20 @@ func (s *service) list(ctx context.Context, dir string) (map[string]revocation, 
 }
 
 // Revoke implements Service.
-func (s *service) Revoke(ctx context.Context, sessionID string) error {
+func (s *service) Revoke(ctx context.Context, bucket, sessionID string) error {
 	if sessionID == "" || len(sessionID) > 64 || strings.Trim(sessionID, "0123456789abcdef") != "" {
 		return fmt.Errorf("%w: invalid session id %q", domain.ErrInvalidArgument, sessionID)
 	}
+	if bucket == "" {
+		return fmt.Errorf("%w: playback revocation: the bucket is required", domain.ErrInvalidArgument)
+	}
+	id := revocationID(bucket, sessionID)
 	exp := s.deps.Clock.Now().Add(domain.MaxPlaybackTokenTTL)
-	if err := s.store(ctx, docsRevoked+"/"+sessionID, revocation{ExpiresAt: exp.Unix()}); err != nil {
+	if err := s.store(ctx, docsRevoked+"/"+id, revocation{ExpiresAt: exp.Unix()}); err != nil {
 		return err
 	}
 	s.mu.Lock()
-	s.revoked[sessionID] = exp
+	s.revoked[id] = exp
 	s.mu.Unlock()
 	s.purge(ctx)
 	return nil

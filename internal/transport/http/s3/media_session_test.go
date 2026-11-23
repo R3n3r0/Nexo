@@ -235,7 +235,7 @@ func TestMediaSessionWebSocket(t *testing.T) {
 	// Revoked: the channel says so and closes.
 	claims, err := f.playback.Verify(ctx, tok, "lms", "courses/intro.mp4", "")
 	require.NoError(t, err)
-	require.NoError(t, f.playback.Revoke(ctx, claims.SessionID))
+	require.NoError(t, f.playback.Revoke(ctx, claims.Bucket, claims.SessionID))
 	_, data, err = conn.Read(ctx)
 	require.NoError(t, err)
 	assert.Contains(t, string(data), `"t":"closed"`)

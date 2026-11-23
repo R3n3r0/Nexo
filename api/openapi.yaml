@@ -1222,7 +1222,7 @@ paths:
       tags: [buckets]
       operationId: revokePlaybackSession
       summary: Revoke a playback token
-      description: The token stops playing on every node within seconds.
+      description: The token of the bucket stops playing on every node within seconds (a token of another bucket is not revoked).
       x-nexo-actions: ["admin:RevokePlaybackTokens"]
       responses:
         "204": { description: Revoked. }

@@ -33,8 +33,9 @@ type Service interface {
 	// replaced it (MaxSessions), domain.ErrTooManyRequests when it asks for
 	// keys faster than PaceFactor times the playback.
 	AuthorizeKey(ctx context.Context, c *Claims, p *domain.MediaProtection, period int, periodLength time.Duration) error
-	// Revoke revokes the token of a session id until it expires.
-	Revoke(ctx context.Context, sessionID string) error
+	// Revoke revokes the token of a session id of the videos of a bucket
+	// until it expires (a token of another bucket is not revoked).
+	Revoke(ctx context.Context, bucket, sessionID string) error
 	// RevokeSubject revokes every token of the videos of a bucket issued
 	// to a viewer so far.
 	RevokeSubject(ctx context.Context, bucket, subject string) error

@@ -941,7 +941,7 @@ export interface paths {
         post?: never;
         /**
          * Revoke a playback token
-         * @description The token stops playing on every node within seconds.
+         * @description The token of the bucket stops playing on every node within seconds (a token of another bucket is not revoked).
          */
         delete: operations["revokePlaybackSession"];
         options?: never;

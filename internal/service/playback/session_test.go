@@ -105,7 +105,7 @@ func TestPlayerSessions(t *testing.T) {
 
 	// Alive until revoked or expired.
 	require.NoError(t, node2.Alive(ctx, tc, p))
-	require.NoError(t, node1.Revoke(ctx, claims.SessionID))
+	require.NoError(t, node1.Revoke(ctx, "lms", claims.SessionID))
 	clk.Advance(playback.DefaultRefresh + time.Second)
 	_, err = node2.VerifyTicket(ctx, s.Ticket, "lms", "courses/intro.mp4", "")
 	require.ErrorIs(t, err, domain.ErrAccessDenied)
