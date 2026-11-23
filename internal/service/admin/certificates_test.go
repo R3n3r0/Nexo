@@ -76,6 +76,32 @@ func TestCertificateManagerList(t *testing.T) {
 	assert.Equal(t, []string{"c"}, got.ACME.Managed[1].Distributions)
 }
 
+// TestCertificateManagerListDisabled: the certificate a disabled
+// distribution keeps is listed as issued; one it never had is not
+// pending, since nothing orders it.
+func TestCertificateManagerListDisabled(t *testing.T) {
+	certsSvc, dists, domains := certsmock.NewService(t), distmock.NewService(t), certsmock.NewDomainSource(t)
+	m, err := admin.NewCertificateManager(admin.CertificateManagerDeps{Certs: certsSvc, Distributions: dists, Domains: domains})
+	require.NoError(t, err)
+	dists.EXPECT().List(mock.Anything).Return([]distribution.Distribution{
+		{ID: "b", Aliases: []string{"b.example.com"}, TLS: distribution.TLS{Certificate: distribution.CertificateAuto}},
+		{ID: "c", Aliases: []string{"c.example.com"}, TLS: distribution.TLS{Certificate: distribution.CertificateAuto}},
+	}, nil)
+	domains.EXPECT().ACMEDomains(mock.Anything).Return([]certs.ManagedDomains{
+		{ID: "acme-b", Domains: []string{"b.example.com"}, Disabled: true},
+		{ID: "acme-c", Domains: []string{"c.example.com"}, Disabled: true},
+	}, nil)
+	certsSvc.EXPECT().List(mock.Anything).Return([]certs.Certificate{
+		{ID: "acme-b", Source: certs.SourceACME, Domains: []string{"b.example.com"}, Status: certs.StatusValid},
+	}, nil)
+	got, err := m.List(context.Background())
+	require.NoError(t, err)
+	require.Len(t, got.ACME.Managed, 1)
+	assert.Equal(t, "acme-b", got.ACME.Managed[0].ID)
+	assert.Equal(t, admin.ACMEIssued, got.ACME.Managed[0].State)
+	assert.Equal(t, []string{"b"}, got.Items[0].UsedBy)
+}
+
 func TestCertificateManagerDelete(t *testing.T) {
 	ctx := context.Background()
 	tests := []struct {

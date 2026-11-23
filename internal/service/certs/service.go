@@ -131,6 +131,10 @@ type ManagedDomains struct {
 	Challenge string
 	// DNSProvider names the DNS provider of ChallengeDNS01.
 	DNSProvider string
+	// Disabled marks the certificate of a disabled distribution: it is
+	// kept, not served, and neither ordered nor renewed until the
+	// distribution is enabled again.
+	Disabled bool
 }
 
 // DomainSource lists the certificates to obtain with ACME (the

@@ -284,3 +284,51 @@ func TestACMEFailure(t *testing.T) {
 	// Within the retry interval the order is not attempted again.
 	require.NoError(t, nodes[0].svc.Reconcile(ctx))
 }
+
+// TestACMEKeepsDisabledDistribution checks that the certificate of a
+// disabled distribution is kept, and neither renewed nor ordered, until
+// the distribution is enabled again (regression: disabling a
+// distribution deleted its certificate, and enabling it ordered a new
+// one).
+func TestACMEKeepsDisabledDistribution(t *testing.T) {
+	if testing.Short() {
+		t.Skip("ACME against Pebble skipped with -short")
+	}
+	t.Setenv("PEBBLE_VA_NOSLEEP", "1")
+	t.Setenv("PEBBLE_WFE_NONCEREJECT", "0")
+	t.Setenv("PEBBLE_AUTHZREUSE", "0")
+	ctx := context.Background()
+	var nodes []*testNode
+	httpPort, tlsPort := challengeListeners(t, func() certs.Service { return nodes[0].svc })
+	directory, client, roots := startPebble(t, httpPort, tlsPort)
+	domains := certsmock.NewDomainSource(t)
+	wanted := []certs.ManagedDomains{{ID: "acme-site", Domains: []string{"site.test"}}}
+	domains.EXPECT().ACMEDomains(tmock.Anything).RunAndReturn(func(context.Context) ([]certs.ManagedDomains, error) {
+		return wanted, nil
+	}).Maybe()
+	fake := clock.NewFake(time.Now())
+	var elected atomic.Bool
+	elected.Store(true)
+	nodes = deployment(t, &memDocs{docs: map[string][]byte{}}, []cluster.Leader{switchableLeader(t, &elected)}, domains, fake,
+		certs.WithACMEDirectory(directory), certs.WithHTTPClient(client), certs.WithChallenge(certs.ChallengeHTTP01), certs.WithCheckInterval(time.Hour))
+	require.NoError(t, nodes[0].svc.Reconcile(ctx))
+	serial := verifyServed(t, nodes[0].svc, "site.test", roots)
+
+	// Disabled: kept, and not renewed even within the renewal window.
+	wanted[0].Disabled = true
+	require.NoError(t, nodes[0].svc.Reconcile(ctx))
+	fake.Advance(61 * 24 * time.Hour)
+	require.NoError(t, nodes[0].svc.Reconcile(ctx))
+	assert.Equal(t, serial, verifyServed(t, nodes[0].svc, "site.test", roots), "kept as it is")
+
+	// Enabled again: renewed.
+	wanted[0].Disabled = false
+	require.NoError(t, nodes[0].svc.Reconcile(ctx))
+	assert.NotEqual(t, serial, verifyServed(t, nodes[0].svc, "site.test", roots), "renewed")
+
+	// A disabled distribution without a certificate orders none.
+	wanted = append(wanted, certs.ManagedDomains{ID: "acme-off", Domains: []string{"off.site.test"}, Disabled: true})
+	require.NoError(t, nodes[0].svc.Reconcile(ctx))
+	_, err := nodes[0].svc.Get(ctx, "acme-off")
+	require.ErrorIs(t, err, certs.ErrCertificateNotFound)
+}

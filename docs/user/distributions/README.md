@@ -244,6 +244,9 @@ for a private ACME CA. The certificates are stored encrypted in the deployment, 
 presented by SNI; in a cluster the renewal is performed by a single node. `nexoctl dist cert list` shows status
 and expiry; the metric `nexo_tls_certificate_expiry_seconds{certificate}` feeds the alerts. `--challenge`
 chooses the challenge of one distribution (`http-01`, `tls-alpn-01`, `dns-01`) instead of the one of the server.
+A disabled distribution keeps its certificate (not served, not renewed; renewed if needed as soon as the
+distribution is enabled again); the certificate is deleted only when the distribution is deleted or no longer
+uses `--auto`.
 
 ### Wildcard domains: the DNS-01 challenge
 

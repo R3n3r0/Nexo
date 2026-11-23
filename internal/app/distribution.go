@@ -481,7 +481,8 @@ func acmeHTTPClient(file string) (*http.Client, error) {
 }
 
 // acmeDomains lists the ACME certificates of the distributions: one per
-// enabled distribution with tls.certificate "auto", for its aliases.
+// distribution with tls.certificate "auto", for its aliases; the one of a
+// disabled distribution is kept, not ordered nor renewed.
 type acmeDomains struct {
 	dists distribution.Service
 }
@@ -496,10 +497,11 @@ func (a acmeDomains) ACMEDomains(ctx context.Context) ([]certs.ManagedDomains, e
 	}
 	var out []certs.ManagedDomains
 	for _, d := range list {
-		if !d.Enabled || d.TLS.Certificate != distribution.CertificateAuto {
+		if d.TLS.Certificate != distribution.CertificateAuto {
 			continue
 		}
-		out = append(out, certs.ManagedDomains{ID: acmeCertificateID(d.ID), Domains: d.Aliases, Challenge: d.TLS.Challenge, DNSProvider: d.TLS.DNSProvider})
+		out = append(out, certs.ManagedDomains{ID: acmeCertificateID(d.ID), Domains: d.Aliases, Challenge: d.TLS.Challenge, DNSProvider: d.TLS.DNSProvider,
+			Disabled: !d.Enabled})
 	}
 	return out, nil
 }

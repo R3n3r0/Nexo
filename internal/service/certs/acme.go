@@ -44,7 +44,8 @@ func (s *service) Reconcile(ctx context.Context) error {
 }
 
 // reconcile obtains the missing ACME certificates, renews the expiring
-// ones, removes the ones no distribution wants and warns about the
+// ones, removes the ones no distribution wants (the certificate of a
+// disabled distribution is kept as it is) and warns about the
 // certificates close to their expiration.
 func (s *service) reconcile(ctx context.Context) error {
 	s.reconcileMu.Lock()
@@ -75,6 +76,9 @@ func (s *service) reconcile(ctx context.Context) error {
 			continue
 		}
 		keep[m.ID] = true
+		if m.Disabled {
+			continue
+		}
 		cur := ix.byID[m.ID]
 		if cur != nil && slices.Equal(sortedCopy(cur.meta.Domains), domains) && now.Before(cur.meta.NotAfter.Add(-s.opts.renewBefore)) {
 			continue
