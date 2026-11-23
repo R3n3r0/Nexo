@@ -6,9 +6,24 @@
  * own decoding).
  */
 
+/**
+ * Marker of the segments "." and "..": React Router and the URL parser remove
+ * these dot segments, percent-encoded too ("%2E%2E" is one), so that
+ * "a/../b/" would open "b/". They travel as "$." and "$..": encodeURIComponent
+ * always escapes "$", so no other segment encodes to them.
+ */
+const dotMarker = '$';
+
+function isDotSegment(segment: string): boolean {
+  return segment === '.' || segment === '..';
+}
+
 /** Encodes a key or prefix for a path, keeping the "/" separators. */
 export function encodeKeyPath(key: string): string {
-  return key.split('/').map(encodeURIComponent).join('/');
+  return key
+    .split('/')
+    .map((segment) => (isDotSegment(segment) ? dotMarker + segment : encodeURIComponent(segment)))
+    .join('/');
 }
 
 /** Decodes a path produced by encodeKeyPath. Malformed escapes are kept verbatim. */
@@ -16,6 +31,9 @@ export function decodeKeyPath(path: string): string {
   return path
     .split('/')
     .map((segment) => {
+      if (segment.startsWith(dotMarker) && isDotSegment(segment.slice(dotMarker.length))) {
+        return segment.slice(dotMarker.length);
+      }
       try {
         return decodeURIComponent(segment);
       } catch {

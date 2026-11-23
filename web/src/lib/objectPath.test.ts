@@ -1,3 +1,4 @@
+import { resolvePath } from 'react-router';
 import { describe, expect, it } from 'vitest';
 
 import { bucketNameIssue } from './bucketName';
@@ -28,6 +29,17 @@ describe('object keys in routes (TD-U-05)', () => {
     expect(path).not.toMatch(/[ #?]/);
     expect(prefixFromPathname(path, 'media')).toBe(key);
   });
+
+  it.each(['a/../b/', './x.txt', '../', 'a/./b', '$../$./x', '%2E%2E/'])(
+    'keeps the dot segments of %s through the router and the URL parser',
+    (key) => {
+      const path = browsePath('media', key);
+      expect(resolvePath(path).pathname).toBe(path);
+      const parsed = new URL(path, 'https://console.example').pathname;
+      expect(parsed).toBe(path);
+      expect(prefixFromPathname(parsed, 'media')).toBe(key);
+    },
+  );
 
   it('encodes every segment but keeps the separators', () => {
     expect(browsePath('media', 'a b/c#d/')).toBe('/buckets/media/browse/a%20b/c%23d/');
