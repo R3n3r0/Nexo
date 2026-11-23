@@ -188,6 +188,10 @@ Chi può leggere un oggetto (`s3:GetObject`) può anche riprodurlo in streaming.
 Una bucket policy governa solo le azioni `s3:` e `nexo:`: `"Action": "*"` è rifiutata (scrivere `s3:*`) e nessuno
 statement, `NotAction` compreso, raggiunge le azioni `admin:` sul bucket.
 
+Il suo `Principal` nomina utenti: `"alice"` o `"arn:aws:iam::<account>:user/alice"` corrispondono all'utente, alle sue
+access key e alle sue credenziali temporanee; una singola access key si nomina `"accesskey:CHIAVE"`, come nelle regole
+di accesso (un nome semplice non corrisponde mai all'id di una access key).
+
 ### Simulatore
 
 Prima di applicare una policy, o per capire un `AccessDenied`:

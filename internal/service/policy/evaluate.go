@@ -582,9 +582,17 @@ func principalApplies(stmt *domain.Statement, id *domain.Identity) bool {
 	}
 }
 
+// principalAccessKeyPrefix starts a principal naming one access key
+// (accesskey:KEY, as in the access rules): the other forms name users, so
+// that an access key whose id happens to equal a user name never gets the
+// grants of that user.
+const principalAccessKeyPrefix = "accesskey:"
+
 // principalMatches reports whether the principal element names the caller:
-// "*" (everyone, anonymous included), the access key, the effective user
-// or an IAM user ARN of either (arn:aws:iam::<any account>:user/<name>).
+// "*" (everyone, anonymous included), the effective user (the user itself,
+// the parent of its access keys and STS sessions) by name or by IAM user
+// ARN (arn:aws:iam::<any account>:user/<name>), or the access key in the
+// explicit form accesskey:KEY.
 func principalMatches(p *domain.Principal, id *domain.Identity) bool {
 	if p.IsWildcard() {
 		return true
@@ -592,21 +600,22 @@ func principalMatches(p *domain.Principal, id *domain.Identity) bool {
 	if id.IsAnonymous {
 		return false
 	}
-	names := []string{id.EffectiveUser()}
-	if id.AccessKey != "" && id.AccessKey != id.EffectiveUser() {
-		names = append(names, id.AccessKey)
-	}
+	u := id.EffectiveUser()
 	for _, pattern := range p.AWS {
-		for _, n := range names {
-			if n == "" {
-				continue
-			}
-			if matchWildcard(pattern, n, false) || matchWildcard(pattern, "arn:aws:iam:::user/"+n, false) {
+		if key, ok := strings.CutPrefix(pattern, principalAccessKeyPrefix); ok {
+			if id.AccessKey != "" && matchWildcard(key, id.AccessKey, false) {
 				return true
 			}
-			if strings.HasPrefix(pattern, "arn:aws:iam::") && strings.HasSuffix(pattern, ":user/"+n) {
-				return true
-			}
+			continue
+		}
+		if u == "" {
+			continue
+		}
+		if matchWildcard(pattern, u, false) || matchWildcard(pattern, "arn:aws:iam:::user/"+u, false) {
+			return true
+		}
+		if strings.HasPrefix(pattern, "arn:aws:iam::") && strings.HasSuffix(pattern, ":user/"+u) {
+			return true
 		}
 	}
 	return false
