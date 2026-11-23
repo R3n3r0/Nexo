@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -617,9 +618,42 @@ func TestBrowserZipLimit(t *testing.T) {
 func TestBrowserSetTags(t *testing.T) {
 	b, objects := newBrowser(t, allowAll(t))
 	objects.EXPECT().PutObjectTags(mock.Anything, "bkt", "k", map[string]string{}, object.TagOptions{VersionID: "v"}).Return(domain.ObjectInfo{}, nil)
-	tags, err := b.SetTags(context.Background(), admin.SetTagsInput{Bucket: "bkt", Key: "k", VersionID: "v"})
+	tags, err := b.SetTags(context.Background(), admin.SetTagsInput{Requester: req("bob"), Bucket: "bkt", Key: "k", VersionID: "v"})
 	require.NoError(t, err)
 	assert.Empty(t, tags)
+}
+
+// TestBrowserSetTagsRequestTagConditions: the console's tagging is
+// authorized with the s3:RequestObjectTag/<key> and
+// s3:RequestObjectTagKeys of the new tags, as PutObjectTagging through S3
+// (regression: the route authorized without them, so a policy restricting
+// the tag keys was bypassed through the console).
+func TestBrowserSetTagsRequestTagConditions(t *testing.T) {
+	ctx := context.Background()
+	// Only the tag key "project" may be set, as ForAllValues:StringEquals
+	// s3:RequestObjectTagKeys=["project"] would decide.
+	var asked []admin.AuthorizeInput
+	onlyProject := func(in admin.AuthorizeInput) bool {
+		asked = append(asked, in)
+		keys, ok := in.Conditions["s3:RequestObjectTagKeys"]
+		return ok && !slices.ContainsFunc(keys, func(k string) bool { return k != "project" })
+	}
+	b, objects := newBrowser(t, allowing(t, onlyProject))
+	_, err := b.SetTags(ctx, admin.SetTagsInput{Requester: req("bob"), Bucket: "bkt", Key: "k", Tags: map[string]string{"secret": "x"}})
+	require.ErrorIs(t, err, domain.ErrAccessDenied)
+	require.Len(t, asked, 1)
+	assert.Equal(t, []policy.Action{policy.ActionPutObjectTagging}, asked[0].Actions)
+	assert.Equal(t, "k", asked[0].Object)
+	assert.Equal(t, map[string][]string{"s3:RequestObjectTag/secret": {"x"}, "s3:RequestObjectTagKeys": {"secret"}}, asked[0].Conditions)
+
+	asked = nil
+	objects.EXPECT().PutObjectTags(mock.Anything, "bkt", "k", map[string]string{"project": "p"}, object.TagOptions{VersionID: "v1"}).Return(domain.ObjectInfo{}, nil)
+	tags, err := b.SetTags(ctx, admin.SetTagsInput{Requester: req("bob"), Bucket: "bkt", Key: "k", VersionID: "v1", Tags: map[string]string{"project": "p"}})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"project": "p"}, tags)
+	require.Len(t, asked, 1)
+	assert.Equal(t, []policy.Action{policy.ActionPutObjectVersionTagging}, asked[0].Actions)
+	assert.Equal(t, []string{"v1"}, asked[0].Conditions["s3:versionid"])
 }
 
 // TestObjectAuthorizationsCarryS3Conditions: every object authorization of

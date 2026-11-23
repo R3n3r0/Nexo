@@ -341,10 +341,13 @@ func TestObjectRoutes(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, &admin.ObjectEncryptionResponse{Type: "SSE-KMS", KMSKeyID: "app-key"}, decode[admin.ObjectDetailsResponse](t, rec).Encryption)
 
-	f.browser.EXPECT().SetTags(mock.Anything, adminsvc.SetTagsInput{Bucket: "b", Key: "k", VersionID: "v2", Tags: map[string]string{"x": "y"}}).Return(map[string]string{"x": "y"}, nil)
+	// The tags travel in the body: the service authorizes them with their
+	// s3:RequestObjectTag conditions.
+	f.browser.EXPECT().SetTags(mock.Anything, mock.MatchedBy(func(in adminsvc.SetTagsInput) bool {
+		return in.Bucket == "b" && in.Key == "k" && in.VersionID == "v2" && in.Tags["x"] == "y" && in.Requester.Identity.IsRoot
+	})).Return(map[string]string{"x": "y"}, nil)
 	rec = c.do(http.MethodPut, "/buckets/b/objects/tags?key=k&versionId=v2", `{"tags":{"x":"y"}}`)
 	require.Equal(t, http.StatusOK, rec.Code)
-	assert.Equal(t, policy.ActionPutObjectVersionTagging, f.lastCheck().Actions[0])
 
 	f.browser.EXPECT().CreateFolder(mock.Anything, mock.MatchedBy(func(in adminsvc.FolderInput) bool { return in.Prefix == "docs" })).
 		Return(domain.ObjectInfo{Key: "docs/", ModTime: mod}, nil)

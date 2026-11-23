@@ -448,7 +448,9 @@ type ObjectBrowser interface {
 	// bucket: copy (multipart for objects over 5 GiB) then delete.
 	Rename(ctx context.Context, in RenameInput) (*RenameResult, error)
 	// SetTags replaces the tags of an object (version); an empty set
-	// removes them.
+	// removes them. It authorizes s3:PutObjectTagging (or
+	// s3:PutObjectVersionTagging) with the s3:RequestObjectTag/<key> and
+	// s3:RequestObjectTagKeys of the new tags, as the S3 API does.
 	SetTags(ctx context.Context, in SetTagsInput) (map[string]string, error)
 	// RestoreVersion makes a previous version of an object the latest
 	// again, as the S3 clients do: the version is copied onto its own key
@@ -704,6 +706,7 @@ type RenameResult struct {
 
 // SetTagsInput are the parameters of SetTags.
 type SetTagsInput struct {
+	Requester Requester
 	Bucket    string
 	Key       string
 	VersionID string

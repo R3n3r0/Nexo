@@ -786,9 +786,29 @@ func (b *objectBrowser) RestoreVersion(ctx context.Context, in RestoreVersionInp
 
 // SetTags implements ObjectBrowser.
 func (b *objectBrowser) SetTags(ctx context.Context, in SetTagsInput) (map[string]string, error) {
+	if err := domain.ValidateObjectKey(in.Key); err != nil {
+		return nil, err
+	}
 	tags := in.Tags
 	if tags == nil {
 		tags = map[string]string{}
+	}
+	// The S3 request it stands for: PutObjectTagging, whose tags are the
+	// s3:RequestObjectTag/<key> and s3:RequestObjectTagKeys condition
+	// values (they travel in the body, the route cannot see them).
+	action := policy.ActionPutObjectTagging
+	if in.VersionID != "" {
+		action = policy.ActionPutObjectVersionTagging
+	}
+	d, err := b.deps.Authz.Authorize(ctx, AuthorizeInput{
+		Requester: in.Requester, Actions: []policy.Action{action}, Bucket: in.Bucket, Object: in.Key,
+		Conditions: withConditions(ObjectConditions(ObjectRequest{VersionID: in.VersionID}), RequestTagConditions(tags)),
+	})
+	if err != nil {
+		return nil, err
+	}
+	if !d.Allowed {
+		return nil, denied(d)
 	}
 	if _, err := b.deps.Objects.PutObjectTags(ctx, in.Bucket, in.Key, tags, object.TagOptions{VersionID: in.VersionID}); err != nil {
 		return nil, err

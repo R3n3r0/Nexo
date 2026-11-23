@@ -1245,7 +1245,12 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Replace the tags of an object (version); an empty set removes them */
+        /**
+         * Replace the tags of an object (version); an empty set removes them
+         * @description The service authorizes s3:PutObjectTagging (s3:PutObjectVersionTagging for a
+         *     version) with the s3:RequestObjectTag/<key> and s3:RequestObjectTagKeys
+         *     condition values of the new tags, as the S3 API does.
+         */
         put: operations["setObjectTags"];
         post?: never;
         delete?: never;
