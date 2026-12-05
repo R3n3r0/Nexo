@@ -217,7 +217,12 @@ published: the baseline of the upgrade tests is the M7 commit (`f70cc7a`, built 
 - End-to-end benchmarks of the use cases (`make bench-usecases`, `test/perf`,
   [docs/bench/usecases.md](docs/bench/usecases.md)): small objects, transfers, multipart, listing, versioning,
   authorization, quota, mixed workload, HLS streaming and websites in SNSD, SNMD and cluster, with p50/p99
-  latencies; `testutil.Quiet` keeps the debug logs of the server out of the benchmark output.
+  latencies; `testutil.Quiet` keeps the debug logs of the server out of the benchmark output. Their findings
+  fixed: the writes to a bucket with a hard quota no longer read the scanner usage from every drive while none
+  exists (the miss is cached, the drives read in parallel and once for the concurrent writers); the placement
+  locks of a drive are those of the exact key names instead of 256 hash stripes, so a key no longer waits for
+  the writers of an unrelated prefix it shared a stripe with; a directory created while a concurrent delete
+  prunes its parent is retried on macOS too (`EINVAL` from APFS).
 - Traceability matrix [test/TRACEABILITY.md](test/TRACEABILITY.md): all 147 P0/P1 features have at least one
   test; otherwise `make traceability-check` blocks the release.
 

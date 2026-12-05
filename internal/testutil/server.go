@@ -176,10 +176,15 @@ func WithDir(dir string) Option {
 }
 
 // Quiet sends only the warnings and the errors of the application to the
-// test log: the benchmarks, whose logs are always printed, are not slowed
-// down by a debug line per request.
+// test log and keeps the default log level of the server (info) instead of
+// debug: the benchmarks, whose logs are always printed, are not slowed
+// down by a debug line per request, in the test log nor in the log ring
+// of the console.
 func Quiet() Option {
-	return func(s *settings) { s.logLevel = slog.LevelWarn }
+	return func(s *settings) {
+		s.logLevel = slog.LevelWarn
+		s.cfg.LogLevel = config.Default().LogLevel
+	}
 }
 
 // StartServer builds and starts the application on free ports and stops it

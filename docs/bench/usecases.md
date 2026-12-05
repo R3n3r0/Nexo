@@ -97,27 +97,51 @@ Under concurrency (44 clients), ops/s and p50 / p99 in ms:
 | HLS viewers (whole playbacks) | 4 136 (9.3 / 39) | 1 587 (24 / 97) | 288 (146 / 221) |
 | Website asset 48 KiB | 31 090 (0.65 / 7.4) | 15 009 (2.2 / 15) | 3 313 (12 / 31) |
 
-## 3. Findings
+## 3. Findings and fixes
+
+The tables of §2 are those of the first run, before the fixes below; the fixes were measured with repeated,
+alternating runs of the code before and after (the machine was shared with other work, load average 15–19, so
+single runs vary by ±30%).
 
 - **Authorization is cheap.** An IAM user whose policy has a condition and a `Deny` costs 0.02–0.03 ms over root
   in SNSD and SNMD; presigned and anonymous GETs are as fast as root or faster (no header signature to verify).
-- **Hard quota in a cluster (to fix).** In SNSD and SNMD a hard quota costs nothing; in the cluster the median of a
-  4 KiB PUT goes from 3.2–3.6 to 4.0–4.3 ms and its p99 from 6–10 to 28–78 ms (three repeated runs of 2 s). The
-  cause: until the scanner has computed the usage of the deployment, `scanner.Usage` finds no `usage.json` and does
-  not cache the miss, so every write to a bucket with a quota reads `usage.json` from every drive, one after the
-  other, the remote ones over the RPC (`internal/service/scanner/scanner.go` `Usage`/`readUsage`, called by
-  `quota.scannerBase` on every reservation). Once the usage exists it is cached for 5 s, but its refresh still
-  reads every drive in sequence on the path of a write. Caching the miss and reading the drives in parallel (or
-  off the write path) would remove the difference.
-- **Unaligned ranges in erasure-coded modes.** A 1 MiB range at an arbitrary offset of a 32 MiB object costs more
-  than a whole 1 MiB object in the cluster (3.8–3.9 ms against 2.5–2.7 ms over three runs): it spans two erasure
-  blocks of 1 MiB, so twice the shards are read and verified. Players asking for ranges aligned to 1 MiB avoid it.
-- **Listing in the cluster** reaches 5.6–7.6k keys/s, under the TP-04 goal (≥ 10k keys/s); SNSD (35k) and SNMD
-  (22k) meet it. The in-process cluster shares the CPU with the client and the other three nodes: to be remeasured
-  on separate nodes before drawing conclusions.
-- **Tail latency of concurrent writes in SNMD**: 44 clients writing 4 KiB objects see a p99 of 185–194 ms against
-  a median of 20 ms, and the mixed workload a p99 of 94 ms (TP-03: p99 < 50 ms). The same run in SNSD stays at
-  26–33 ms. Worth a CPU and lock profile (`PROFILE=1` of `test/bench/warp.sh`) on Linux before acting.
+- **Hard quota in a cluster: the scanner usage was read on every write (fixed).** Until the scanner has computed
+  the usage of the deployment, `scanner.Usage` found no `usage.json` and did not cache the miss: every write to a
+  bucket with a quota read `usage.json` from every drive, one after the other, the remote ones over the RPC. The
+  miss is now cached as long as a usage (5 s), the drives are read in parallel and the concurrent callers share
+  one read (`TestUsageCachesMisses`: 4 reads instead of 128 for 32 callers on 4 drives). A 4 KiB PUT with a quota
+  in the cluster: median 4.0–4.3 ms → 3.1–3.2 ms, as without a quota (3.1–3.6 ms).
+- **Hard quota in a cluster: the walks on the write path (by design, kept).** In a cluster, every write to a
+  bucket with a quota waits for a walk of the whole bucket once its base is older than 1 s, so that the writes of
+  the other nodes count: the p99 stays at 30–75 ms against 6–10 ms without a quota, and the cost of the walk
+  grows with the bucket. Walking in the background while the bucket is far from its quota was tried and
+  rejected: the writes of the other nodes can be large (a 5 MiB part against an 8 MiB quota), and
+  `TestBucketQuota` in the cluster caught a bucket accepted beyond its quota. A cheaper exact design would
+  exchange the per-node counters of the writes over the RPC instead of walking.
+- **False lock conflicts between unrelated keys (fixed).** The placement locks of the drives were 256 hash
+  stripes: every write under `obj/` holds the lock of the prefix `obj` for reading, and a key whose stripe matched
+  it (about 1 key in 256) waited for every writer under the prefix while stalling the new ones. The locks are now
+  those of the exact names (a sharded table of reference-counted locks): only real conflicts (`k` against `k/x`,
+  the same key) wait. Under concurrent 4 KiB PUTs in SNMD the time spent waiting on mutexes fell from 69 s to 4.6 s
+  of a 5 s profile, and `BenchmarkLockPlacement` (44 writers of 1000 keys under one prefix) does 2.7–4.7 µs/op
+  against 3.7–6.9 µs/op. The p99 of concurrent PUTs in SNMD does not move on this machine: the CPU profile is
+  90% system calls (`rename`, `mkdir`, `open` on APFS), the bound is the file system.
+- **Directory creation racing a prune on macOS (fixed).** A `mkdir` in a directory being removed by a concurrent
+  delete answers `EINVAL` on APFS instead of `ENOENT`, which `mkdirAll` did not retry:
+  `TestLocalBehavior/ConcurrentPlacementWithDeletes` failed 11–15 times out of 20, now 0 out of 30 (10 with the
+  race detector).
+- **Debug logs in the benchmarks.** The test servers log at debug level: one line per request in the log ring of
+  the console. `testutil.Quiet` (used by the benchmarks) keeps the default level of the server, as in production.
+- **Unaligned ranges in erasure-coded modes (expected).** A 1 MiB range at an arbitrary offset of a 32 MiB object
+  costs more than a whole 1 MiB object in the cluster (3.8–3.9 ms against 2.5–2.7 ms over three runs): it spans
+  two erasure blocks of 1 MiB, so twice the shards are read and verified. Players asking for ranges aligned to
+  1 MiB avoid it.
+- **Listing in the cluster (by design).** 5.6–9.5k keys/s, around the TP-04 goal (≥ 10k keys/s); SNSD (35k) and
+  SNMD (22k) meet it. Every listing walks the 8 drives of the set and opens the `xl.meta` of every key on each,
+  to apply the listing quorum (a key is listed when a read quorum of drives hold it); the CPU profile is 87%
+  system calls. Asking only a read quorum of drives would halve the work but change what a listing shows after
+  a failed write: a decision of design, not taken here. The in-process cluster also shares the CPU with the
+  client and the other nodes: to be remeasured on separate nodes.
 
 ## 4. Running
 
@@ -125,6 +149,8 @@ Under concurrency (44 clients), ops/s and p50 / p99 in ms:
 make bench-usecases                                    # SNSD and SNMD, 1 s per benchmark
 make bench-usecases PERF_MODES=snsd,snmd,cluster       # the three modes (about 3 minutes on the machine of §2)
 make bench-usecases BENCH=UseCases/snmd/Listing BENCH_TIME=3s BENCH_COUNT=6
+# the placement locks of a drive in isolation
+go test -run '^$' -bench LockPlacement -count 6 ./internal/service/storage/
 # directly
 NEXO_PERF_MODES=cluster go test -run '^$' -bench 'UseCases/cluster/Quota' -benchtime 2s -count 3 ./test/perf/
 ```
