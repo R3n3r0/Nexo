@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
+	"github.com/r3n3r0/nexo/internal/clock"
 	"github.com/r3n3r0/nexo/internal/domain"
 	"github.com/r3n3r0/nexo/internal/service/cluster"
 	clustermock "github.com/r3n3r0/nexo/internal/service/cluster/mock"
@@ -173,6 +175,63 @@ func TestUsage(t *testing.T) {
 	assert.Len(t, u.Buckets["plain"].Prefixes, 2)
 	assert.True(t, u.Buckets["plain"].PrefixesTruncated)
 	assert.Equal(t, want["plain"], u.Buckets["plain"].Counts, "the totals count every prefix")
+}
+
+// countingDrive counts the reads of the usage document of a drive.
+type countingDrive struct {
+	storage.StorageAPI
+	reads *atomic.Int64
+}
+
+func (d countingDrive) ReadAll(ctx context.Context, volume, path string) ([]byte, error) {
+	if path == scanner.UsageFile {
+		d.reads.Add(1)
+	}
+	return d.StorageAPI.ReadAll(ctx, volume, path)
+}
+
+// TestUsageCachesMisses: before the first cycle the usage is missing; the
+// miss is cached as long as a usage, so that the concurrent writes to a
+// bucket with a quota do not each read every drive (the remote ones over
+// the RPC in a cluster), and the reads of concurrent callers are shared
+// (regression: every write read usage.json from every drive, one after the
+// other, until the first cycle).
+func TestUsageCachesMisses(t *testing.T) {
+	ctx := context.Background()
+	d := newDeployment(t, 4)
+	var reads atomic.Int64
+	drives := make([]storage.StorageAPI, len(d.drives))
+	for i, drive := range d.drives {
+		drives[i] = countingDrive{StorageAPI: drive, reads: &reads}
+	}
+	clk := clock.NewFake(time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC))
+	s, err := scanner.New(scanner.Deps{Objects: d.objects, Drives: drives, Clock: clk, Logger: quiet()})
+	require.NoError(t, err)
+
+	var wg sync.WaitGroup
+	for range 32 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := s.Usage(ctx)
+			assert.ErrorIs(t, err, domain.ErrNotFound)
+		}()
+	}
+	wg.Wait()
+	assert.Equal(t, int64(len(drives)), reads.Load(), "one read of every drive for all the callers")
+
+	// The miss expires: a cycle of another node is seen.
+	scanned, err := scanner.New(scanner.Deps{Objects: d.objects, Drives: d.drives, Logger: quiet()}, scanner.WithSpeed(scanner.SpeedFastest))
+	require.NoError(t, err)
+	_, err = scanned.Scan(ctx)
+	require.NoError(t, err)
+	_, err = s.Usage(ctx)
+	require.ErrorIs(t, err, domain.ErrNotFound, "the miss is still fresh")
+	clk.Advance(10 * time.Second)
+	u, err := s.Usage(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, uint64(1), u.Cycle)
+	assert.Equal(t, int64(2*len(drives)), reads.Load())
 }
 
 // TestSingleDrive: the scanner works on the single-drive layer, without
