@@ -1,7 +1,6 @@
 package storage
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -21,10 +20,11 @@ import (
 	"github.com/r3n3r0/nexo/internal/service/topology"
 )
 
-// keyLockStripes is the number of mutexes serializing the read-modify-write
-// cycles of xl.meta on the same object key (and the placement of a key
-// with respect to its ancestor prefixes, see lockPlacement).
-const keyLockStripes = 256
+// keyLockShards is the number of shards of the table of the key locks,
+// which serialize the read-modify-write cycles of xl.meta on the same
+// object key (and the placement of a key with respect to its ancestor
+// prefixes, see lockPlacement).
+const keyLockShards = 256
 
 // xlStorage is StorageAPI over a local drive directory:
 //
@@ -52,7 +52,7 @@ type xlStorage struct {
 	healing atomic.Pointer[HealingTracker]
 
 	seed     maphash.Seed
-	keyLocks [keyLockStripes]sync.RWMutex
+	keyLocks [keyLockShards]keyLockShard
 
 	// rename is os.Rename; internal tests replace it to inject failures.
 	rename func(oldpath, newpath string) error
@@ -210,22 +210,65 @@ func (s *xlStorage) checkOpen(ctx context.Context) error {
 	return nil
 }
 
-// stripe returns the key lock stripe of volume/key.
-func (s *xlStorage) stripe(volume, key string) int {
-	return int(maphash.String(s.seed, volume+"\x00"+key) % keyLockStripes)
+// keyLockShard is a shard of the key locks: the locks of the names in use,
+// created on demand and dropped by their last holder.
+type keyLockShard struct {
+	mu    sync.Mutex
+	locks map[string]*keyLock
+}
+
+// keyLock is the lock of one name and the number of its holders and
+// waiters.
+type keyLock struct {
+	sync.RWMutex
+	refs int
+}
+
+// keyLockName is the name of the lock of volume/key.
+func keyLockName(volume, key string) string { return volume + "\x00" + key }
+
+// keyLockFor returns the lock of a name, counting a new holder.
+func (s *xlStorage) keyLockFor(name string) *keyLock {
+	sh := &s.keyLocks[maphash.String(s.seed, name)%keyLockShards]
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	l, ok := sh.locks[name]
+	if !ok {
+		if sh.locks == nil {
+			sh.locks = map[string]*keyLock{}
+		}
+		l = &keyLock{}
+		sh.locks[name] = l
+	}
+	l.refs++
+	return l
+}
+
+// releaseKeyLock drops a holder of the lock of a name (after unlocking it).
+func (s *xlStorage) releaseKeyLock(name string, l *keyLock) {
+	sh := &s.keyLocks[maphash.String(s.seed, name)%keyLockShards]
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	if l.refs--; l.refs == 0 {
+		delete(sh.locks, name)
+	}
 }
 
 // lockKey serializes the metadata updates of one existing object key
 // (updates that cannot create the key nor change its placement).
 func (s *xlStorage) lockKey(volume, key string) func() {
-	m := &s.keyLocks[s.stripe(volume, key)]
-	m.Lock()
-	return m.Unlock
+	name := keyLockName(volume, key)
+	l := s.keyLockFor(name)
+	l.Lock()
+	return func() {
+		l.Unlock()
+		s.releaseKeyLock(name, l)
+	}
 }
 
-// stripeLock is one stripe acquired by lockPlacement.
-type stripeLock struct {
-	idx   int
+// nameLock is one lock acquired by lockPlacement.
+type nameLock struct {
+	name  string
 	write bool
 }
 
@@ -233,46 +276,51 @@ type stripeLock struct {
 // remove it, together with its ancestor prefixes ("a" and "a/b" for
 // "a/b/c" or "a/b/c/"), so that checkObjectPlacement and the commit are
 // atomic with respect to the writers of those prefixes: "k" and "k/x"
-// written concurrently can no longer both pass the check. The key's own
-// stripe is taken for writing, the ancestors' for reading (writers of
-// sibling keys share them); the stripes are deduplicated (write wins) and
-// acquired in index order, so two writers never wait on each other in
-// opposite orders.
+// written concurrently can no longer both pass the check. The key itself
+// is locked for writing, the ancestors for reading (writers of sibling
+// keys share them); the locks are deduplicated (write wins) and acquired
+// in name order, so two writers never wait on each other in opposite
+// orders. The locks are those of the exact names, not of hash stripes:
+// a key whose stripe matched a busy prefix ("obj" for every "obj/...")
+// waited for every writer under the prefix and stalled the new ones.
 func (s *xlStorage) lockPlacement(volume, key string) func() {
-	locks := []stripeLock{{idx: s.stripe(volume, key), write: true}}
+	locks := []nameLock{{name: keyLockName(volume, key), write: true}}
 	for p := strings.TrimSuffix(key, "/"); ; {
 		i := strings.LastIndexByte(p, '/')
 		if i <= 0 {
 			break
 		}
 		p = p[:i]
-		locks = append(locks, stripeLock{idx: s.stripe(volume, p)})
+		locks = append(locks, nameLock{name: keyLockName(volume, p)})
 	}
-	locks = orderStripes(locks)
-	for _, l := range locks {
+	locks = orderLocks(locks)
+	held := make([]*keyLock, len(locks))
+	for i, l := range locks {
+		held[i] = s.keyLockFor(l.name)
 		if l.write {
-			s.keyLocks[l.idx].Lock()
+			held[i].Lock()
 		} else {
-			s.keyLocks[l.idx].RLock()
+			held[i].RLock()
 		}
 	}
 	return func() {
 		for i := len(locks) - 1; i >= 0; i-- {
 			if locks[i].write {
-				s.keyLocks[locks[i].idx].Unlock()
+				held[i].Unlock()
 			} else {
-				s.keyLocks[locks[i].idx].RUnlock()
+				held[i].RUnlock()
 			}
+			s.releaseKeyLock(locks[i].name, held[i])
 		}
 	}
 }
 
-// orderStripes sorts stripe locks by index and merges duplicates, a write
-// lock absorbing a read lock of the same stripe (a stripe is never locked
-// twice by the same writer: RWMutex is not reentrant).
-func orderStripes(locks []stripeLock) []stripeLock {
-	slices.SortFunc(locks, func(a, b stripeLock) int {
-		if c := cmp.Compare(a.idx, b.idx); c != 0 {
+// orderLocks sorts the locks by name and merges duplicates, a write lock
+// absorbing a read lock of the same name (a name is never locked twice by
+// the same writer: RWMutex is not reentrant).
+func orderLocks(locks []nameLock) []nameLock {
+	slices.SortFunc(locks, func(a, b nameLock) int {
+		if c := strings.Compare(a.name, b.name); c != 0 {
 			return c
 		}
 		switch {
@@ -284,7 +332,7 @@ func orderStripes(locks []stripeLock) []stripeLock {
 			return 1
 		}
 	})
-	return slices.CompactFunc(locks, func(a, b stripeLock) bool { return a.idx == b.idx })
+	return slices.CompactFunc(locks, func(a, b nameLock) bool { return a.name == b.name })
 }
 
 // DiskInfo implements StorageAPI. With NoOp it returns the usage figures

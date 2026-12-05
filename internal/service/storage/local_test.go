@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -19,7 +20,7 @@ import (
 	"github.com/r3n3r0/nexo/internal/domain"
 )
 
-func newDrive(t *testing.T) StorageAPI {
+func newDrive(t testing.TB) StorageAPI {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "drive")
 	ep, err := domain.ParseEndpoint(dir)
@@ -221,22 +222,52 @@ func TestMapErr(t *testing.T) {
 	assert.False(t, isDataDir("{3f2b2b48-5c3a-4a1e-8a2a-123456789abc}"))
 }
 
-func TestOrderStripes(t *testing.T) {
+func TestOrderLocks(t *testing.T) {
 	tests := []struct {
 		name string
-		in   []stripeLock
-		want []stripeLock
+		in   []nameLock
+		want []nameLock
 	}{
-		{name: "single", in: []stripeLock{{idx: 3, write: true}}, want: []stripeLock{{idx: 3, write: true}}},
-		{name: "sorted by index", in: []stripeLock{{idx: 9, write: true}, {idx: 2}, {idx: 5}},
-			want: []stripeLock{{idx: 2}, {idx: 5}, {idx: 9, write: true}}},
-		{name: "write absorbs read", in: []stripeLock{{idx: 4}, {idx: 4, write: true}, {idx: 1}},
-			want: []stripeLock{{idx: 1}, {idx: 4, write: true}}},
-		{name: "duplicate reads merge", in: []stripeLock{{idx: 7, write: true}, {idx: 4}, {idx: 4}},
-			want: []stripeLock{{idx: 4}, {idx: 7, write: true}}},
+		{name: "single", in: []nameLock{{name: "c", write: true}}, want: []nameLock{{name: "c", write: true}}},
+		{name: "sorted by name", in: []nameLock{{name: "i", write: true}, {name: "b"}, {name: "e"}},
+			want: []nameLock{{name: "b"}, {name: "e"}, {name: "i", write: true}}},
+		{name: "write absorbs read", in: []nameLock{{name: "d"}, {name: "d", write: true}, {name: "a"}},
+			want: []nameLock{{name: "a"}, {name: "d", write: true}}},
+		{name: "duplicate reads merge", in: []nameLock{{name: "g", write: true}, {name: "d"}, {name: "d"}},
+			want: []nameLock{{name: "d"}, {name: "g", write: true}}},
 	}
 	for _, tt := range tests {
-		assert.Equal(t, tt.want, orderStripes(tt.in), tt.name)
+		assert.Equal(t, tt.want, orderLocks(tt.in), tt.name)
+	}
+}
+
+// The placement locks are those of the exact names: a key never waits for
+// the writers under an unrelated prefix, whatever their hash (regression:
+// with 256 hash stripes, a key sharing the stripe of a busy prefix waited
+// for every writer under it and stalled the new ones), and the table
+// drops the locks nobody holds.
+func TestLockPlacementOnlyExcludesRealConflicts(t *testing.T) {
+	s, ok := newDrive(t).(*xlStorage)
+	require.True(t, ok)
+	held := s.lockPlacement("b", "obj/1")
+	for i := range 2000 {
+		acquired := make(chan struct{})
+		go func() {
+			release := s.lockPlacement("b", "other-"+strconv.Itoa(i))
+			release()
+			release = s.lockKey("b", "obj/x"+strconv.Itoa(i))
+			release()
+			close(acquired)
+		}()
+		select {
+		case <-acquired:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("key %d waited for the writer of an unrelated key", i)
+		}
+	}
+	held()
+	for i := range s.keyLocks {
+		assert.Empty(t, s.keyLocks[i].locks, "shard %d keeps unused locks", i)
 	}
 }
 
