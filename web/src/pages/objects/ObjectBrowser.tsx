@@ -39,6 +39,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } fro
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 
+import { isFederatedSession } from '@/auth/federated';
 import { useSession } from '@/auth/SessionProvider';
 import { StorageActions, usePermissions } from '@/auth/usePermissions';
 import { PermissionGuard } from '@/components/iam/PermissionGuard';
@@ -134,6 +135,9 @@ export function ObjectBrowser() {
   const canEncrypt = canUpload && kms.configured !== false;
   const canDownload = perms.can(StorageActions.getObject);
   const canDelete = perms.can(StorageActions.deleteObject);
+  // A folder is shared by a managed link only, which a federated session
+  // cannot own (ShareDialog offers it raw presigned links of objects).
+  const canShareFolders = !isFederatedSession(useSession().session);
   const versioned =
     details.data?.versioning === 'enabled' || details.data?.versioning === 'suspended';
 
@@ -249,15 +253,17 @@ export function ObjectBrowser() {
         >
           {row.kind === 'object' ? t('objects.download') : t('objects.downloadZip')}
         </Menu.Item>
-        <Menu.Item
-          leftSection={<IconShare size={16} />}
-          disabled={!canDownload && !canUpload}
-          onClick={() => {
-            setSharing({ key: row.key, prefix: row.kind === 'folder' });
-          }}
-        >
-          {t('objects.share')}
-        </Menu.Item>
+        {row.kind === 'object' || canShareFolders ? (
+          <Menu.Item
+            leftSection={<IconShare size={16} />}
+            disabled={!canDownload && !canUpload}
+            onClick={() => {
+              setSharing({ key: row.key, prefix: row.kind === 'folder' });
+            }}
+          >
+            {t('objects.share')}
+          </Menu.Item>
+        ) : null}
         <Menu.Item
           leftSection={<IconEdit size={16} />}
           disabled={!canUpload || !canDelete}

@@ -163,7 +163,10 @@ helm test nexo -n storage        # cluster health and S3 round trip
 ```
 
 - An empty root password is generated at install time and kept across upgrades (the chart's Secret,
-  `auth.rootPassword` or `auth.existingSecret`).
+  `auth.rootPassword` or `auth.existingSecret`). Generating it needs Helm to read the cluster: `helm template`,
+  a client-side `--dry-run` and GitOps tools such as Argo CD refuse to render an empty password, so set
+  `auth.rootPassword` or `auth.existingSecret` there. A new password at every rendering would lock the nodes
+  out of their data: the root password must not change once the cluster holds data.
 - The chart generates the endpoints with ellipses, one argument per pool (`distributed.pools`), and rejects
   combinations that do not form valid erasure sets.
 - TLS from a `kubernetes.io/tls` Secret (`tls.enabled`, `tls.secretName`), hot-reloaded on renewal;

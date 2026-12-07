@@ -57,7 +57,7 @@ http://<release>-nexo-{4...7}.<release>-nexo-hl.<namespace>.svc.cluster.local:90
 
 | Value | Effect |
 |-------|--------|
-| `auth.rootUser`, `auth.rootPassword` | Chart Secret (`root-user`, `root-password`); an empty password is generated at install and kept on upgrades |
+| `auth.rootUser`, `auth.rootPassword` | Chart Secret (`root-user`, `root-password`); an empty password is generated at install and kept on upgrades. Without access to the cluster (`helm template`, client-side `--dry-run`, Argo CD and other GitOps renderers) an empty password fails the rendering: set this value or `auth.existingSecret` |
 | `auth.existingSecret` | Your Secret instead (keys `existingSecretUserKey`, `existingSecretPasswordKey`) |
 | `kms.secretKey` / `kms.existingSecret` | Builtin KMS master key (`NEXO_KMS_SECRET_KEY_FILE`): SSE-S3 and SSE-KMS |
 | `kms.kes.*` | External KES (`NEXO_KMS_ENDPOINT`, mutual TLS from `kms.kes.existingSecret`: `client.crt`, `client.key`, `ca.crt`) |

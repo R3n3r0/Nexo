@@ -20,6 +20,7 @@ import (
 	bucketmock "github.com/r3n3r0/nexo/internal/service/bucket/mock"
 	"github.com/r3n3r0/nexo/internal/service/object"
 	objectmock "github.com/r3n3r0/nexo/internal/service/object/mock"
+	"github.com/r3n3r0/nexo/internal/service/policy"
 	policymock "github.com/r3n3r0/nexo/internal/service/policy/mock"
 	"github.com/r3n3r0/nexo/internal/service/storage"
 	"github.com/r3n3r0/nexo/internal/testutil"
@@ -493,6 +494,45 @@ func TestIsPublicRejectsCorruptStoredPolicy(t *testing.T) {
 	policies.EXPECT().Parse(ctx, []byte(raw)).Return(nil, domain.ErrInvalidArgument).Once()
 	_, err = svc.IsPublic(ctx, "bkt")
 	assert.ErrorIs(t, err, domain.ErrInvalidArgument)
+}
+
+// publicBlock is a policy.PublicAccessBlock with fixed answers.
+type publicBlock struct {
+	blocked, reject bool
+	err             error
+}
+
+func (p *publicBlock) PublicAccessBlock(context.Context, string) (bool, bool, error) {
+	return p.blocked, p.reject, p.err
+}
+
+// TestSetPolicyBlockPublic checks BlockPublicPolicy: while the block
+// public access in the reject mode is in effect, a public bucket policy is
+// refused (AccessDenied); a non-public one, or the ignore mode, is saved.
+func TestSetPolicyBlockPublic(t *testing.T) {
+	ctx := context.Background()
+	objects := objectmock.NewService(t)
+	objects.EXPECT().GetBucketInfo(mock.Anything, "bkt").Return(domain.BucketInfo{Bucket: domain.Bucket{Name: "bkt"}}, nil).Maybe()
+	block := &publicBlock{blocked: true, reject: true}
+	svc, err := bucket.New(bucket.Deps{Objects: objects, Store: newDriveStore(t), Policy: policy.New(policy.Deps{}), PublicAccess: block})
+	require.NoError(t, err)
+	public := json.RawMessage(`{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":"*","Action":"s3:GetObject","Resource":"arn:aws:s3:::bkt/*"}]}`)
+	named := json.RawMessage(`{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"AWS":"alice"},"Action":"s3:GetObject","Resource":"arn:aws:s3:::bkt/*"}]}`)
+
+	err = svc.SetPolicy(ctx, "bkt", public)
+	assert.ErrorIs(t, err, policy.ErrPublicPolicyBlocked)
+	assert.ErrorIs(t, err, domain.ErrAccessDenied)
+	_, err = svc.GetPolicy(ctx, "bkt")
+	assert.ErrorIs(t, err, domain.ErrPolicyNotFound, "nothing saved")
+	require.NoError(t, svc.SetPolicy(ctx, "bkt", named), "a policy that is not public is saved")
+
+	block.reject = false
+	require.NoError(t, svc.SetPolicy(ctx, "bkt", public), "the ignore mode saves it")
+	block.blocked, block.reject = false, true
+	require.NoError(t, svc.SetPolicy(ctx, "bkt", public), "not blocked")
+
+	block.err = domain.ErrReadQuorum
+	assert.ErrorIs(t, svc.SetPolicy(ctx, "bkt", public), domain.ErrReadQuorum, "an unknown setting refuses it")
 }
 
 func TestMediaConfiguration(t *testing.T) {

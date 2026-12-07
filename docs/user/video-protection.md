@@ -43,7 +43,7 @@ nexoctl media protection get local/lms
 | Pace | `--pace` | 2 | keys at most this many times faster than playback (after a burst of 3 key periods) |
 | Watermark | `--watermark` | on | the Nexo player draws the viewer |
 | Allowed origins | `--origin` | any | web origins allowed to fetch the keys (`https://learn.example.com`) |
-| Share links | `--share-links` | off | stream share links (presigned) also play protected videos |
+| Share links | `--share-links` | off | stream share links (presigned) also play protected videos (not with the forensic mark nor in advanced mode) |
 | Playback | `--mode` | `standard` | `standard`: any HLS player; `advanced`: the Nexo player only |
 | Older devices | `--legacy-devices` | `refuse` | advanced mode: `standard` lets the browsers without Media Source Extensions (older iPhones) play the standard way |
 | Forensic mark | `--forensic` | off | invisible watermark naming the token of a leaked copy (needs the media worker) |
@@ -74,7 +74,8 @@ The [JavaScript SDK](https://github.com/R3n3r0/Nexo/tree/main/sdk/js) wraps it f
 `nexoadmin` (`IssuePlaybackToken`).
 
 The `subject` identifies the viewer for your application (an account id): the simultaneous streams are counted by
-subject. The token is readable (not secret) and carries the watermark text; only Nexo can sign it.
+subject. The token is readable (not secret) and carries the watermark text; only Nexo can sign it. A token issued
+with `versionId` plays that version; without, it plays the current version only (never an older one).
 
 ## 3. Play
 
@@ -114,7 +115,8 @@ changes on the wire:
 4. The player asks the keys on the channel; they arrive wrapped with the session key and are imported into WebCrypto
    as non-extractable: they never appear in clear in the network tab nor in a JavaScript variable.
 5. Revocation, a newer stream of the viewer (max sessions) and the expiry of the token close the channel at once;
-   so does the stop of a node (the player reconnects to another one).
+   so does the stop of a node (the player reconnects to another one). A node keeps at most 4 channels of a token open
+   at once, and 32 of the tokens of a viewer of the bucket: more answer `503 SlowDown` until one closes.
 
 **Older devices.** The Nexo player decrypts in a Media Source Extensions loader: Chrome, Edge, Firefox, Safari on
 macOS and iPadOS, Safari on iPhone from iOS 17.1. With `--legacy-devices standard` the other browsers play the
@@ -139,9 +141,10 @@ nexoctl media reprocess local/lms/courses/intro.mp4    # each video uploaded bef
    differing by an invisible pattern of ±2 luma levels): twice the encoding time and the storage of the renditions.
 2. Every playback token has a secret 64-bit code; segment *n* of its streams comes from variant A or B according to
    bit *n mod 64*. A copy of a few minutes carries the whole code.
-3. At issue, Nexo records the token (subject, watermark, session, times) in the bucket, encrypted, under
-   `.nexo-media/.forensic/`. A marked video never streams before its marked renditions exist (503 meanwhile), and
-   never from the original.
+3. At issue, Nexo records the token (subject, watermark, session, times) in the system documents, encrypted, out of
+   reach of the clients of the bucket (no S3 request, lifecycle rule or quota touches them; the records of earlier
+   versions, under `.nexo-media/.forensic/` of the bucket, are still read when tracing). A marked video never
+   streams before its marked renditions exist (503 meanwhile), and never from the original.
 
 **Tracing a leak.** Download the copy (convert it to an MP4 with H.264 video if needed), then:
 
@@ -169,8 +172,10 @@ A short clip (few segments) agrees with several tokens: the longer the copy, the
 - Revocations and the streams of the viewers are kept in the system documents, shared by the nodes; the pace is
   measured on each node.
 - The owners keep watching their protected videos in the console (its session gets the keys).
-- Distributions refuse the original of a protected video and its playlists: protected videos play on the S3
-  listener, with a token.
+- Distributions refuse the original of a protected video, its playlists and its segments: protected videos play on
+  the S3 listener, with a token.
+- With the forensic mark or in advanced mode, the segments and the keys go only to a token (or to a request signed in
+  its headers, an owner previewing): not to an anonymous reader nor to a share link, whose stream would carry no mark.
 - `nexo_media_keys_total{result="ok|sessions|pace"}` counts the keys served and refused.
 - The design, the protocol of the sessions and the forensic watermark are described in the
   [proposal](https://github.com/R3n3r0/Nexo/blob/main/docs/proposals/video-protection.md) (§10, §11).

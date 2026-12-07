@@ -181,6 +181,7 @@ func suite() []suiteTest {
 		{name: "TestAccessRulesBehindProxies", fn: TestAccessRulesBehindProxies},
 		{name: "TestAccessRulesConsole", fn: TestAccessRulesConsole},
 		{name: "TestAccessRulesPublicAndBlocked", fn: TestAccessRulesPublicAndBlocked},
+		{name: "TestBucketPolicyBlockPublic", fn: TestBucketPolicyBlockPublic},
 		{name: "TestAccessRulesPropagation", fn: TestAccessRulesPropagation},
 		{name: "TestCacheServesAndInvalidates", fn: TestCacheServesAndInvalidates},
 		{name: "TestCacheManualInvalidation", fn: TestCacheManualInvalidation},

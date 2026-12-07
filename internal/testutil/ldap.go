@@ -108,10 +108,14 @@ func (f *FakeLDAP) search(w *gldap.ResponseWriter, r *gldap.Request) {
 		if i < 0 {
 			return
 		}
-		uid := m.Filter[i+len(ldapUserFilter):]
-		uid = uid[:strings.IndexByte(uid, ')')]
-		if _, ok := f.users[uid]; ok {
-			_ = w.Write(r.NewSearchResponseEntry(LDAPUserDN(uid), gldap.WithAttributes(map[string][]string{"uid": {uid}})))
+		name := m.Filter[i+len(ldapUserFilter):]
+		name = name[:strings.IndexByte(name, ')')]
+		// As real directories, uid matches case-insensitively and the
+		// entry answers the uid as stored.
+		for uid := range f.users {
+			if strings.EqualFold(uid, name) {
+				_ = w.Write(r.NewSearchResponseEntry(LDAPUserDN(uid), gldap.WithAttributes(map[string][]string{"uid": {uid}})))
+			}
 		}
 	case strings.EqualFold(m.BaseDN, LDAPGroupBase):
 		for cn, members := range f.groups {

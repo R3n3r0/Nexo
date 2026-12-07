@@ -90,12 +90,13 @@ type Service interface {
 	// when there is none.
 	DeleteSubtitles(ctx context.Context, src Source, lang string) error
 	// RecordTrace stores the trace record of a playback token of a video
-	// marked by the forensic watermark, encrypted, under
-	// domain.MediaTracePrefix of its bucket.
+	// marked by the forensic watermark, encrypted, in the system store
+	// (out of reach of the clients of its bucket).
 	RecordTrace(ctx context.Context, t domain.MediaTrace) error
 	// Trace returns the trace records of a bucket agreeing with the bits a
 	// leaked copy carries (domain.ParseMediaTraceBits), the best first, at
-	// most limit.
+	// most limit: those of the system store, and those the deployments
+	// before kept under domain.MediaTracePrefix of the bucket.
 	Trace(ctx context.Context, bucket, bits string, limit int) ([]domain.MediaTraceMatch, error)
 }
 

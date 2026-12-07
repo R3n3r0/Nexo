@@ -19,6 +19,7 @@ import (
 
 	"github.com/r3n3r0/nexo/internal/clock"
 	"github.com/r3n3r0/nexo/internal/domain"
+	"github.com/r3n3r0/nexo/internal/service/lock"
 	"github.com/r3n3r0/nexo/internal/service/metrics"
 	"github.com/r3n3r0/nexo/internal/service/sysstore"
 )
@@ -44,6 +45,10 @@ const (
 	docsViewers  = "media/playback/viewers"
 )
 
+// viewerLockTimeout bounds the wait for the lock of the streams of a
+// viewer.
+const viewerLockTimeout = 5 * time.Second
+
 // Protections returns the download protection of the videos of a bucket
 // (the bucket service): a disabled protection when the bucket has none.
 type Protections interface {
@@ -64,6 +69,9 @@ type Deps struct {
 	// Store keeps the revocations and the streams of the viewers, shared
 	// by the nodes (nil: in memory, forgotten on restart).
 	Store sysstore.Store
+	// Locks serializes the changes of the streams of a viewer across the
+	// nodes (nil: on this node only).
+	Locks lock.Locker
 	// Traces stores the trace record of every token of a video marked by
 	// the forensic watermark (required for such videos: a token is not
 	// issued without its record).
@@ -81,8 +89,9 @@ type service struct {
 	keys metrics.Counter
 
 	mu sync.Mutex
-	// revoked are the revoked sessions (expiry) and subjects (revoked
-	// before), loaded from the store at most every opts.refresh.
+	// revoked are the revoked sessions (expiry), by revocationID, and
+	// subjects (revoked before), loaded from the store at most every
+	// opts.refresh.
 	revoked     map[string]time.Time
 	subjects    map[string]time.Time
 	revokedLoad time.Time
@@ -91,6 +100,9 @@ type service struct {
 	viewers map[string]viewerDoc
 	// pace are the periods each stream fetched, on this node.
 	pace map[string]*paceState
+	// streams serializes the changes of the streams of the viewers
+	// without Locks.
+	streams sync.Mutex
 }
 
 var _ Service = (*service)(nil)
@@ -116,10 +128,13 @@ type paceState struct {
 }
 
 // revocation is a stored revocation: of a session until ExpiresAt, of a
-// subject for the tokens issued up to Before.
+// subject for the tokens issued up to BeforeMicro (Unix microseconds; the
+// revocations stored before hold Before alone, in seconds, which revokes
+// the tokens of that whole second).
 type revocation struct {
-	Before    int64 `json:"before,omitempty"`
-	ExpiresAt int64 `json:"exp"`
+	Before      int64 `json:"before,omitempty"`
+	BeforeMicro int64 `json:"beforeUs,omitempty"`
+	ExpiresAt   int64 `json:"exp"`
 }
 
 // New returns the playback token service. The key (WithKey) is required:
@@ -193,7 +208,7 @@ func (s *service) Issue(ctx context.Context, req IssueRequest) (*Token, error) {
 	now := s.deps.Clock.Now()
 	c := Claims{Version: tokenVersion, Bucket: req.Bucket, Key: req.Key, VersionID: req.VersionID,
 		Subject: req.Subject, Watermark: req.Watermark, SessionID: hex.EncodeToString(sid),
-		IssuedAt: now.Unix(), ExpiresAt: now.Add(ttl).Unix(), Mode: mode}
+		IssuedAt: now.Unix(), IssuedAtMicro: now.UnixMicro(), ExpiresAt: now.Add(ttl).Unix(), Mode: mode}
 	if p.Forensic && p.Protects(req.Key) {
 		// Whom the code of the streams of this token names, before the
 		// token exists: a leaked copy always leads somewhere.
@@ -242,13 +257,15 @@ func (s *service) Verify(ctx context.Context, token, bucket, key, versionID stri
 }
 
 // check checks the claims of a signed token or ticket for a video: expiry,
-// the object it names, revocation.
+// the object it names, revocation. A token without a version follows the
+// current one: it plays no other (an older version, one a delete marker
+// hides).
 func (s *service) check(ctx context.Context, c *Claims, bucket, key, versionID string) (*Claims, error) {
 	now := s.deps.Clock.Now()
 	switch {
 	case now.Unix() >= c.ExpiresAt:
 		return nil, fmt.Errorf("%w: the playback token has expired", domain.ErrAccessDenied)
-	case c.Bucket != bucket || c.Key != key || (c.VersionID != "" && c.VersionID != versionID):
+	case c.Bucket != bucket || c.Key != key || c.VersionID != versionID:
 		return nil, fmt.Errorf("%w: the playback token is for another video", domain.ErrAccessDenied)
 	}
 	revoked, err := s.isRevoked(ctx, c, now)
@@ -290,6 +307,11 @@ func subjectID(parts ...string) string {
 	return hex.EncodeToString(sum[:16])
 }
 
+// revocationID names the revocation of a session of a bucket in the
+// documents. The revocations stored before were named by the session id
+// alone and apply to every bucket.
+func revocationID(bucket, sessionID string) string { return subjectID(bucket, sessionID) }
+
 // isRevoked reports whether the token was revoked, alone or with its
 // viewer. A store failure fails closed.
 func (s *service) isRevoked(ctx context.Context, c *Claims, now time.Time) (bool, error) {
@@ -298,11 +320,21 @@ func (s *service) isRevoked(ctx context.Context, c *Claims, now time.Time) (bool
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if _, ok := s.revoked[revocationID(c.Bucket, c.SessionID)]; ok {
+		return true, nil
+	}
 	if _, ok := s.revoked[c.SessionID]; ok {
 		return true, nil
 	}
 	before, ok := s.subjects[subjectID(c.Bucket, c.Subject)]
-	return ok && c.IssuedAt <= before.Unix(), nil
+	switch {
+	case !ok:
+		return false, nil
+	case c.IssuedAtMicro != 0:
+		return c.IssuedAtMicro <= before.UnixMicro(), nil
+	}
+	// A token issued before the times of the tokens had microseconds.
+	return c.IssuedAt <= before.Unix(), nil
 }
 
 // loadRevocations reads the revocations of the store when the cache is
@@ -329,7 +361,11 @@ func (s *service) loadRevocations(ctx context.Context, now time.Time) error {
 		s.revoked[id] = time.Unix(r.ExpiresAt, 0)
 	}
 	for id, r := range subjects {
-		s.subjects[id] = time.Unix(r.Before, 0)
+		if r.BeforeMicro != 0 {
+			s.subjects[id] = time.UnixMicro(r.BeforeMicro)
+		} else {
+			s.subjects[id] = time.Unix(r.Before, int64(time.Second-time.Microsecond))
+		}
 	}
 	s.revokedLoad = now
 	return nil
@@ -355,16 +391,20 @@ func (s *service) list(ctx context.Context, dir string) (map[string]revocation, 
 }
 
 // Revoke implements Service.
-func (s *service) Revoke(ctx context.Context, sessionID string) error {
+func (s *service) Revoke(ctx context.Context, bucket, sessionID string) error {
 	if sessionID == "" || len(sessionID) > 64 || strings.Trim(sessionID, "0123456789abcdef") != "" {
 		return fmt.Errorf("%w: invalid session id %q", domain.ErrInvalidArgument, sessionID)
 	}
+	if bucket == "" {
+		return fmt.Errorf("%w: playback revocation: the bucket is required", domain.ErrInvalidArgument)
+	}
+	id := revocationID(bucket, sessionID)
 	exp := s.deps.Clock.Now().Add(domain.MaxPlaybackTokenTTL)
-	if err := s.store(ctx, docsRevoked+"/"+sessionID, revocation{ExpiresAt: exp.Unix()}); err != nil {
+	if err := s.store(ctx, docsRevoked+"/"+id, revocation{ExpiresAt: exp.Unix()}); err != nil {
 		return err
 	}
 	s.mu.Lock()
-	s.revoked[sessionID] = exp
+	s.revoked[id] = exp
 	s.mu.Unlock()
 	s.purge(ctx)
 	return nil
@@ -377,7 +417,8 @@ func (s *service) RevokeSubject(ctx context.Context, bucket, subject string) err
 	}
 	now := s.deps.Clock.Now()
 	id := subjectID(bucket, subject)
-	if err := s.store(ctx, docsSubjects+"/"+id, revocation{Before: now.Unix(), ExpiresAt: now.Add(domain.MaxPlaybackTokenTTL).Unix()}); err != nil {
+	r := revocation{Before: now.Unix(), BeforeMicro: now.UnixMicro(), ExpiresAt: now.Add(domain.MaxPlaybackTokenTTL).Unix()}
+	if err := s.store(ctx, docsSubjects+"/"+id, r); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -458,18 +499,29 @@ func (s *service) authorizeStream(ctx context.Context, c *Claims, p *domain.Medi
 	if limit == 0 {
 		limit = domain.DefaultMediaSessions
 	}
-	now := s.deps.Clock.Now()
 	id := subjectID(c.Bucket, c.Subject)
 	doc, err := s.viewer(ctx, id)
 	if err != nil {
 		return err
 	}
-	if doc.evicted(c.SessionID) {
-		return fmt.Errorf("%w: a newer stream of this viewer replaced this one (at most %d at a time)", domain.ErrAccessDenied, limit)
+	if known, err := doc.admits(c.SessionID, limit); known {
+		return err
 	}
-	if doc.live(c.SessionID) {
-		return nil
+	// A new stream: the document is read again and written under the lock
+	// of the viewer, so that streams starting together (on any node) do
+	// not drop each other.
+	unlock, err := s.lockViewer(ctx, id)
+	if err != nil {
+		return err
 	}
+	defer unlock()
+	if doc, err = s.viewer(ctx, id); err != nil {
+		return err
+	}
+	if known, err := doc.admits(c.SessionID, limit); known {
+		return err
+	}
+	now := s.deps.Clock.Now()
 	doc.expire(now.Unix())
 	doc.Sessions = append(doc.Sessions, viewerSession{ID: c.SessionID, Start: now.Unix(), ExpiresAt: c.ExpiresAt})
 	for len(doc.Sessions) > limit {
@@ -483,6 +535,31 @@ func (s *service) authorizeStream(ctx context.Context, c *Claims, p *domain.Medi
 		return nil
 	}
 	return s.store(ctx, docsViewers+"/"+id, doc)
+}
+
+// lockViewer takes the lock of the streams of a viewer.
+func (s *service) lockViewer(ctx context.Context, id string) (func(), error) {
+	if s.deps.Locks == nil {
+		s.streams.Lock()
+		return s.streams.Unlock, nil
+	}
+	lc, err := s.deps.Locks.NewNSLock(ctx, domain.SystemBucket, docsViewers+"/"+id).GetLock(ctx, viewerLockTimeout)
+	if err != nil {
+		return nil, fmt.Errorf("playback: lock viewer streams: %w", err)
+	}
+	return func() { lc.Unlock(ctx) }, nil
+}
+
+// admits tells whether the document knows the stream sid: live (nil) or
+// replaced by a newer one (domain.ErrAccessDenied).
+func (d viewerDoc) admits(sid string, limit int) (bool, error) {
+	switch {
+	case d.evicted(sid):
+		return true, fmt.Errorf("%w: a newer stream of this viewer replaced this one (at most %d at a time)", domain.ErrAccessDenied, limit)
+	case d.live(sid):
+		return true, nil
+	}
+	return false, nil
 }
 
 // viewer returns the streams of a viewer: always the stored document,

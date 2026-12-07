@@ -44,7 +44,8 @@ func (s *service) Reconcile(ctx context.Context) error {
 }
 
 // reconcile obtains the missing ACME certificates, renews the expiring
-// ones, removes the ones no distribution wants and warns about the
+// ones, removes the ones no distribution wants (the certificate of a
+// disabled distribution is kept as it is) and warns about the
 // certificates close to their expiration.
 func (s *service) reconcile(ctx context.Context) error {
 	s.reconcileMu.Lock()
@@ -61,12 +62,27 @@ func (s *service) reconcile(ctx context.Context) error {
 	ix := s.certs.Load()
 	keep := map[string]bool{}
 	var errs []error
+	// The certificates stored under the id of an earlier version move
+	// first: the order of another distribution may reuse that id.
+	moved := map[string]*loaded{}
 	for _, m := range wanted {
-		challenge := m.Challenge
-		if challenge == "" {
-			challenge = s.opts.challenge
+		if m.LegacyID == "" || m.LegacyID == m.ID || !validID(m.ID) || ix.byID[m.ID] != nil {
+			continue
 		}
-		domains := acmeDomains(m.Domains, challenge == ChallengeDNS01)
+		_, domains := s.orderDomains(m)
+		l, err := s.adopt(ctx, ix.byID[m.LegacyID], m.ID, domains)
+		if err != nil {
+			// Kept under its old id until the next attempt.
+			keep[m.LegacyID] = true
+			errs = append(errs, fmt.Errorf("certificate %s: move from %s: %w", m.ID, m.LegacyID, err))
+			continue
+		}
+		if l != nil {
+			moved[m.ID] = l
+		}
+	}
+	for _, m := range wanted {
+		challenge, domains := s.orderDomains(m)
 		if len(domains) < len(m.Domains) {
 			s.deps.Logger.WarnContext(ctx, "certs: names left out of the ACME certificate: IP addresses, and wildcards without the dns-01 challenge",
 				"id", m.ID, "domains", m.Domains, "challenge", challenge)
@@ -76,6 +92,12 @@ func (s *service) reconcile(ctx context.Context) error {
 		}
 		keep[m.ID] = true
 		cur := ix.byID[m.ID]
+		if cur == nil {
+			cur = moved[m.ID]
+		}
+		if m.Disabled {
+			continue
+		}
 		if cur != nil && slices.Equal(sortedCopy(cur.meta.Domains), domains) && now.Before(cur.meta.NotAfter.Add(-s.opts.renewBefore)) {
 			continue
 		}
@@ -104,6 +126,53 @@ func (s *service) reconcile(ctx context.Context) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// orderDomains returns the challenge of the certificate m and the names
+// an order with it can validate.
+func (s *service) orderDomains(m ManagedDomains) (string, []string) {
+	challenge := m.Challenge
+	if challenge == "" {
+		challenge = s.opts.challenge
+	}
+	return challenge, acmeDomains(m.Domains, challenge == ChallengeDNS01)
+}
+
+// adopt moves the ACME certificate old, stored under the id of an earlier
+// version, to id when it holds exactly domains (another distribution that
+// shared the old id holds other domains); it returns the moved
+// certificate, nil when old is not that certificate. The old document is
+// removed by the reconciliation when no distribution names it.
+func (s *service) adopt(ctx context.Context, old *loaded, id string, domains []string) (*loaded, error) {
+	if old == nil || old.meta.Source != SourceACME || !slices.Equal(sortedCopy(old.meta.Domains), domains) {
+		return nil, nil
+	}
+	data, err := s.deps.Store.Get(ctx, certsDir+"/"+old.meta.ID+docSuffix)
+	if err != nil {
+		return nil, err
+	}
+	var doc storedCert
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return nil, err
+	}
+	if !slices.Equal(sortedCopy(doc.Meta.Domains), domains) {
+		return nil, nil
+	}
+	plain, err := s.deps.Sealer.Open(ctx, doc.Sealed, []byte(sealedPrefix+doc.Meta.ID))
+	if err != nil {
+		return nil, err
+	}
+	var b bundle
+	if err := json.Unmarshal(plain, &b); err != nil {
+		return nil, err
+	}
+	meta := doc.Meta
+	meta.ID = id
+	if _, err := s.put(ctx, meta, b); err != nil {
+		return nil, err
+	}
+	s.deps.Logger.InfoContext(ctx, "certs: ACME certificate moved to its new id", "id", id, "from", old.meta.ID)
+	return s.certs.Load().byID[id], nil
 }
 
 // warnExpiring logs, once a day, the certificates within the warning

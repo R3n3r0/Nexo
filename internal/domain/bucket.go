@@ -94,6 +94,9 @@ type BucketInfo struct {
 	DeleteMarkers uint64
 	// Size is the logical size in bytes of all versions.
 	Size uint64
+	// UploadSize is the logical size in bytes of the parts of the
+	// multipart uploads in progress (not in Size).
+	UploadSize uint64
 	// QuotaBytes is the hard quota in bytes, 0 when unset.
 	QuotaBytes uint64
 	Tags       map[string]string

@@ -63,8 +63,23 @@ func (l *layer) DeleteObject(ctx context.Context, bucket, key string, opts Delet
 			marker.VersionID = l.newID()
 			if opts.MarkerVersionID != "" && opts.MarkerVersionID != nullVersion {
 				marker.VersionID = opts.MarkerVersionID
+				// The id of a replicated marker may be taken: by the same
+				// marker (a retry), or by a version it must not replace.
+				cur, taken, err := l.takenVersion(ctx, bucket, key, marker.VersionID)
+				if err != nil {
+					return DeletedObject{}, fmt.Errorf("%s: delete %s/%s: %w", l.name, bucket, key, err)
+				}
+				if taken {
+					if !sameReplica(bucket, key, cur, true, modTime, 0, "") {
+						return DeletedObject{}, versionTaken(bucket, key, marker.VersionID)
+					}
+					return DeletedObject{Key: key, DeleteMarker: true, DeleteMarkerVersionID: marker.VersionID}, nil
+				}
 			}
 			reported = marker.VersionID
+		}
+		if err := l.checkVersionCount(ctx, bucket, key, marker.VersionID); err != nil {
+			return DeletedObject{}, err
 		}
 		if err := checkLocks(ctx); err != nil {
 			return DeletedObject{}, fmt.Errorf("%s: delete %s/%s: %w", l.name, bucket, key, err)

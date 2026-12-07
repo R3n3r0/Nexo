@@ -30,9 +30,24 @@ type federatedRecord struct {
 	Claims      map[string]any `json:"claims,omitempty"`
 }
 
+// federatedBinding records the identity at the provider (issuer and
+// subject) that first used a federated user name: the name keeps its
+// principal (FederatedParent), and no other subject gets it afterwards.
+type federatedBinding struct {
+	Parent    string    `json:"parent"`
+	Issuer    string    `json:"issuer"`
+	Subject   string    `json:"subject"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
 // FederatedParent is the parent user of the credentials of a federated
 // identity.
 func FederatedParent(provider, username string) string { return provider + ":" + username }
+
+// IsFederatedParent reports whether user is the parent of federated
+// credentials (FederatedParent): no IAM user has such a name, so it can
+// own no service account.
+func IsFederatedParent(user string) bool { return strings.Contains(user, ":") }
 
 // AssumeFederated implements Service.
 func (s *service) AssumeFederated(ctx context.Context, in FederatedInput) (*domain.Credentials, error) {
@@ -73,6 +88,9 @@ func (s *service) AssumeFederated(ctx context.Context, in FederatedInput) (*doma
 		if _, policies := st.federatedAccess(fed); len(policies) == 0 {
 			return fmt.Errorf("%w: iam: %s user %q maps to no policy (no policy claim and no Nexo group with policies)", domain.ErrAccessDenied, in.Provider, in.Username)
 		}
+		if err := s.bindFederated(ctx, st, parent, in); err != nil {
+			return err
+		}
 		if err := s.purgeExpiredSTS(ctx, st); err != nil {
 			return err
 		}
@@ -106,6 +124,29 @@ func (s *service) AssumeFederated(ctx context.Context, in FederatedInput) (*doma
 	}
 	s.deps.Logger.InfoContext(ctx, "iam: federated credentials issued", "accessKey", out.AccessKey, "provider", in.Provider, "user", in.Username, "expiration", out.Expiration)
 	return out, nil
+}
+
+// bindFederated binds parent to the issuer and subject of an OpenID
+// Connect identity at its first use, and refuses a different one
+// afterwards. Callers hold mu.
+func (s *service) bindFederated(ctx context.Context, st *state, parent string, in FederatedInput) error {
+	if in.Issuer == "" {
+		return nil
+	}
+	if b := st.federated[parent]; b != nil {
+		if b.Issuer != in.Issuer || b.Subject != in.Subject {
+			s.deps.Logger.WarnContext(ctx, "iam: federated user name claimed by another subject", "user", parent,
+				"issuer", in.Issuer, "subject", in.Subject, "boundIssuer", b.Issuer, "boundSubject", b.Subject)
+			return fmt.Errorf("%w: iam: %s user %q belongs to another identity at the provider", domain.ErrAccessDenied, in.Provider, in.Username)
+		}
+		return nil
+	}
+	b := &federatedBinding{Parent: parent, Issuer: in.Issuer, Subject: in.Subject, CreatedAt: s.now().Truncate(time.Second)}
+	if err := s.put(ctx, NamespaceFederated, parent, b); err != nil {
+		return err
+	}
+	st.federated[parent] = b
+	return nil
 }
 
 // federatedAccess returns the enabled Nexo groups of a federated identity

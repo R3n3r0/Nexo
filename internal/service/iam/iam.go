@@ -74,14 +74,17 @@ type state struct {
 	groups map[string]*groupRecord
 	sas    map[string]*serviceAccountRecord
 	sts    map[string]*stsRecord
+	// federated are the bindings of the federated user names, by parent.
+	federated map[string]*federatedBinding
 }
 
 func newState() *state {
 	return &state{
-		users:  make(map[string]*userRecord),
-		groups: make(map[string]*groupRecord),
-		sas:    make(map[string]*serviceAccountRecord),
-		sts:    make(map[string]*stsRecord),
+		users:     make(map[string]*userRecord),
+		groups:    make(map[string]*groupRecord),
+		sas:       make(map[string]*serviceAccountRecord),
+		sts:       make(map[string]*stsRecord),
+		federated: make(map[string]*federatedBinding),
 	}
 }
 
@@ -210,6 +213,9 @@ func (s *service) load(ctx context.Context) (*state, error) {
 		return nil, err
 	}
 	if err := loadNamespace(ctx, s.deps.Store, NamespaceSTS, st.sts, func(r *stsRecord) string { return r.AccessKey }); err != nil {
+		return nil, err
+	}
+	if err := loadNamespace(ctx, s.deps.Store, NamespaceFederated, st.federated, func(r *federatedBinding) string { return r.Parent }); err != nil {
 		return nil, err
 	}
 	return st, nil

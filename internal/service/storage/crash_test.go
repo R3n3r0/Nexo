@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -80,12 +79,9 @@ func TestCrashBeforeCommit(t *testing.T) {
 	fi1.DataDir = dd2
 	_, err := s.RenameData(ctx, domain.SystemBucket, TmpDir+"/up1", fi1, "b", "k", RenameOptions{})
 	require.NoError(t, err)
-	// A new object will crash before its first commit; its key uses another
-	// lock stripe than "k" so that both writers reach the commit point.
+	// A new object will crash before its first commit; its key has its own
+	// lock, so that both writers reach the commit point.
 	fresh := "fresh"
-	for i := 0; s.stripe("b", fresh) == s.stripe("b", "k"); i++ {
-		fresh = "fresh" + strconv.Itoa(i)
-	}
 	freshFI := stageData(t, s, "up3", "fresh")
 	freshFI.DataDir = "0a0a0a0a-2222-4333-8444-555566667777"
 

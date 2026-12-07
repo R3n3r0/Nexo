@@ -7,7 +7,9 @@ the reference hardware of the goals (4 NVMe nodes, 25 GbE).
 
 
 The video pipeline (HLS packager, media worker: decoding, scaling, encoding, renditions, poster, thumbnails) has
-its own page: [media.md](media.md).
+its own page: [media.md](media.md); the end-to-end benchmarks of the use cases (small objects, transfers,
+multipart, listing, versioning, authorization, quota, mixed workload, video streaming, websites) theirs:
+[usecases.md](usecases.md).
 
 ## 1. Hardware and software
 

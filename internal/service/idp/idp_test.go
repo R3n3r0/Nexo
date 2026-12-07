@@ -48,10 +48,27 @@ func TestWebIdentity(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, idp.ProviderOpenID, id.Provider)
 	assert.Equal(t, "00u1", id.Subject)
+	assert.Equal(t, p.URL, id.Issuer)
 	assert.Equal(t, "ann", id.Username)
 	assert.Equal(t, []string{"analysts", "ops"}, id.Groups)
 	assert.Equal(t, []string{"readonly", "diagnostics"}, id.PolicyNames)
 	assert.False(t, id.Expiry.IsZero())
+
+	// The email names the user only once the provider verified it
+	// (regression: an unverified address let anyone claim another user's
+	// name); otherwise the subject does.
+	for _, tt := range []struct {
+		verified any
+		want     string
+	}{{true, "bob@example.com"}, {"true", "bob@example.com"}, {false, "00u3"}, {"false", "00u3"}, {nil, "00u3"}} {
+		claims := map[string]any{"sub": "00u3", "email": "bob@example.com"}
+		if tt.verified != nil {
+			claims["email_verified"] = tt.verified
+		}
+		id, err := svc.WebIdentity(ctx, p.Token(claims))
+		require.NoError(t, err)
+		assert.Equal(t, tt.want, id.Username, "email_verified=%v", tt.verified)
+	}
 
 	for name, token := range map[string]string{
 		"wrong audience": p.Token(map[string]any{"sub": "x", "aud": "other"}),
@@ -82,7 +99,7 @@ func tamper(token string) string {
 func TestAuthorizationCodeFlow(t *testing.T) {
 	ctx := context.Background()
 	p := testutil.NewFakeOIDC(t)
-	p.SetUser(map[string]any{"sub": "00u2", "email": "bob@example.com", "groups": "admins"})
+	p.SetUser(map[string]any{"sub": "00u2", "email": "bob@example.com", "email_verified": true, "groups": "admins"})
 	svc, _ := newIDP(t, map[string]config.KV{"identity_openid": oidcConfig(p)})
 
 	verifier := "verifier-0123456789-0123456789-0123456789"
@@ -136,41 +153,58 @@ func TestLDAP(t *testing.T) {
 	d := testutil.NewFakeLDAP(t)
 	d.AddUser("carol", "carol-pw", "analysts", "ops")
 	d.AddUser("dave", "dave-pw")
+	d.AddUser("Erin", "erin-pw", "ops")
 	svc, clk := newIDP(t, map[string]config.KV{"identity_ldap": ldapConfig(d)})
 
 	prov, err := svc.Providers(ctx)
 	require.NoError(t, err)
 	assert.True(t, prov.LDAP)
 
-	id, err := svc.LDAP(ctx, "carol", "carol-pw")
+	id, err := svc.LDAP(ctx, idp.LDAPInput{Username: "carol", Password: "carol-pw"})
 	require.NoError(t, err)
 	assert.Equal(t, idp.ProviderLDAP, id.Provider)
 	assert.Equal(t, testutil.LDAPUserDN("carol"), id.Subject)
 	assert.ElementsMatch(t, []string{"analysts", "ops"}, id.Groups)
 
-	id, err = svc.LDAP(ctx, "dave", "dave-pw")
+	id, err = svc.LDAP(ctx, idp.LDAPInput{Username: "dave", Password: "dave-pw"})
 	require.NoError(t, err)
 	assert.Empty(t, id.Groups)
 
+	// The name is the uid of the entry, whatever the casing typed
+	// (regression: "Carol" and "carol" were two principals).
+	for typed, want := range map[string]string{"Carol": "carol", " CAROL ": "carol", "erin": "Erin", "ERIN": "Erin"} {
+		id, err = svc.LDAP(ctx, idp.LDAPInput{Username: typed, Password: map[string]string{"carol": "carol-pw", "Erin": "erin-pw"}[want]})
+		require.NoError(t, err, typed)
+		assert.Equal(t, want, id.Username, typed)
+		assert.Equal(t, want, id.Claims["ldapUser"], typed)
+		assert.Contains(t, id.Groups, "ops", typed)
+	}
+
 	for _, c := range [][2]string{{"carol", "wrong"}, {"nobody", "x"}, {"carol", ""}, {"", "x"}, {"*", "carol-pw"}} {
-		_, err := svc.LDAP(ctx, c[0], c[1])
+		_, err := svc.LDAP(ctx, idp.LDAPInput{Username: c[0], Password: c[1]})
 		require.ErrorIs(t, err, domain.ErrAccessDenied, "%v", c)
 	}
 
-	// Repeated failures lock the name out, without asking the directory.
+	// Repeated failures lock the client out of the name, without asking
+	// the directory.
 	for range 5 {
-		_, _ = svc.LDAP(ctx, "dave", "bad")
+		_, _ = svc.LDAP(ctx, idp.LDAPInput{Username: "dave", Password: "bad", Client: "192.0.2.66"})
 	}
 	binds := d.Binds
-	_, err = svc.LDAP(ctx, "dave", "dave-pw")
+	_, err = svc.LDAP(ctx, idp.LDAPInput{Username: "Dave", Password: "dave-pw", Client: "192.0.2.66"})
 	require.ErrorIs(t, err, domain.ErrTooManyRequests)
 	assert.Equal(t, binds, d.Binds)
+	// Another client is not locked out of the account (regression: the
+	// failures were counted per name, so anyone failing on a name locked
+	// its owner out).
+	_, err = svc.LDAP(ctx, idp.LDAPInput{Username: "dave", Password: "dave-pw", Client: "192.0.2.1"})
+	require.NoError(t, err)
 	clk.Advance(time.Minute)
-	_, err = svc.LDAP(ctx, "dave", "dave-pw")
+	_, err = svc.LDAP(ctx, idp.LDAPInput{Username: "dave", Password: "dave-pw", Client: "192.0.2.66"})
 	require.NoError(t, err)
 
 	// An unreachable directory is unavailable, not a wrong password.
 	down, _ := newIDP(t, map[string]config.KV{"identity_ldap": {"enable": "on", "server_addr": "127.0.0.1:1", "tls": "off", "user_dn_search_base_dn": "dc=x"}})
-	_, err = down.LDAP(ctx, "carol", "carol-pw")
+	_, err = down.LDAP(ctx, idp.LDAPInput{Username: "carol", Password: "carol-pw"})
 	require.ErrorIs(t, err, domain.ErrServiceUnavailable)
 }

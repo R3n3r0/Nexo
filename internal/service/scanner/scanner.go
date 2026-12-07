@@ -24,9 +24,15 @@ type scanner struct {
 	// scanMu serializes the cycles.
 	scanMu sync.Mutex
 
-	mu       sync.Mutex
-	usage    *Usage
-	readAt   time.Time
+	mu    sync.Mutex
+	usage *Usage
+	// readAt is the time of the last read of the drives, found or not:
+	// a miss (no cycle yet) is cached as long as a usage, so that the
+	// writes to a bucket with a quota do not read every drive each.
+	readAt time.Time
+	// readMu lets one caller read the drives while the others wait for
+	// its result.
+	readMu   sync.Mutex
 	cycle    uint64
 	last     CycleStats
 	scanning bool
@@ -252,28 +258,49 @@ func (s *scanner) Status(context.Context) Status {
 
 // Usage implements Service.
 func (s *scanner) Usage(ctx context.Context) (Usage, error) {
-	now := s.deps.Clock.Now()
-	s.mu.Lock()
-	cached, fresh := s.usage, s.active || now.Sub(s.readAt) < s.opts.usageTTL
-	s.mu.Unlock()
-	if cached != nil && fresh {
-		return cloneUsage(*cached), nil
+	if u, ok, err := s.cachedUsage(); ok {
+		return u, err
 	}
+	s.readMu.Lock()
+	defer s.readMu.Unlock()
+	// Another caller may have read the drives while this one waited.
+	if u, ok, err := s.cachedUsage(); ok {
+		return u, err
+	}
+	now := s.deps.Clock.Now()
 	u, err := s.readUsage(ctx)
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if err != nil {
-		if cached != nil {
-			return cloneUsage(*cached), nil
+		if ctx.Err() == nil {
+			s.readAt = now
+		}
+		if s.usage != nil {
+			return cloneUsage(*s.usage), nil
 		}
 		return Usage{}, err
 	}
-	s.mu.Lock()
 	if s.usage == nil || !u.LastUpdate.Before(s.usage.LastUpdate) {
 		s.usage = &u
 	}
 	s.readAt = now
-	out := cloneUsage(*s.usage)
-	s.mu.Unlock()
-	return out, nil
+	return cloneUsage(*s.usage), nil
+}
+
+// cachedUsage returns the usage, or the miss, of the last read when it is
+// fresh: ok false when the drives must be read.
+func (s *scanner) cachedUsage() (Usage, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	fresh := !s.readAt.IsZero() && s.deps.Clock.Now().Sub(s.readAt) < s.opts.usageTTL
+	switch {
+	case s.usage != nil && (s.active || fresh):
+		// The leader keeps the usage of its own cycles up to date.
+		return cloneUsage(*s.usage), true, nil
+	case fresh:
+		return Usage{}, true, errNoUsage
+	}
+	return Usage{}, false, nil
 }
 
 // cloneUsage returns a deep copy of u.
@@ -292,34 +319,50 @@ func cloneUsage(u Usage) Usage {
 	return out
 }
 
-// readUsage returns the newest usage.json of the drives.
+// errNoUsage is the answer before the first cycle of the scanner.
+var errNoUsage = fmt.Errorf("%w: scanner: no data usage computed yet", domain.ErrNotFound)
+
+// readUsage returns the newest usage.json of the drives, read in parallel
+// (the drives of the other nodes are remote).
 func (s *scanner) readUsage(ctx context.Context) (Usage, error) {
-	var best Usage
-	found := false
-	for _, d := range s.deps.Drives {
+	docs := make([]*Usage, len(s.deps.Drives))
+	var wg sync.WaitGroup
+	for i, d := range s.deps.Drives {
 		if d == nil || !d.IsOnline() {
 			continue
 		}
-		data, err := d.ReadAll(ctx, domain.SystemBucket, UsageFile)
-		if err != nil {
-			continue
-		}
-		var u Usage
-		if err := json.Unmarshal(data, &u); err != nil {
-			s.deps.Logger.Warn("scanner: invalid usage document, ignored", "drive", d.Endpoint().String(), "err", err)
-			continue
-		}
-		if !found || u.LastUpdate.After(best.LastUpdate) {
-			best, found = u, true
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			data, err := d.ReadAll(ctx, domain.SystemBucket, UsageFile)
+			if err != nil {
+				return
+			}
+			var u Usage
+			if err := json.Unmarshal(data, &u); err != nil {
+				s.deps.Logger.Warn("scanner: invalid usage document, ignored", "drive", d.Endpoint().String(), "err", err)
+				return
+			}
+			docs[i] = &u
+		}()
+	}
+	wg.Wait()
+	var best *Usage
+	for _, u := range docs {
+		if u != nil && (best == nil || u.LastUpdate.After(best.LastUpdate)) {
+			best = u
 		}
 	}
-	if !found {
-		return Usage{}, fmt.Errorf("%w: scanner: no data usage computed yet", domain.ErrNotFound)
+	if best == nil {
+		if err := ctx.Err(); err != nil {
+			return Usage{}, err
+		}
+		return Usage{}, errNoUsage
 	}
 	if best.Buckets == nil {
 		best.Buckets = map[string]BucketUsage{}
 	}
-	return best, nil
+	return *best, nil
 }
 
 // saveUsage writes usage.json on every online drive.

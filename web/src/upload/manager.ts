@@ -79,7 +79,11 @@ export interface UploadManager {
   resume(id: string): void;
   /** Stops a file and aborts its multipart upload on the server. */
   cancel(id: string): Promise<void>;
-  /** Re-queues a failed file: only the missing parts are sent again. */
+  /**
+   * Re-queues a failed file: only the missing parts are sent again, or the
+   * whole file in a new multipart upload when the previous one is gone.
+   * Ignored for a file that cannot be uploaded (see canRetry).
+   */
   retry(id: string): void;
   pauseAll(): void;
   resumeAll(): void;
@@ -148,6 +152,22 @@ function isTransient(error: unknown): boolean {
     return false;
   }
   return error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500;
+}
+
+/**
+ * The multipart upload no longer exists on the server (expired, aborted):
+ * its parts cannot be sent again, a retry starts a new one.
+ */
+function isUploadGone(error: unknown): boolean {
+  return isApiError(error) && error.code === 'upload_not_found';
+}
+
+/**
+ * Whether Retry can help a failed file: not for a file too large for the
+ * limits of the server, which fails the same way every time.
+ */
+export function canRetry(item: Pick<UploadItem, 'status' | 'errorCode'>): boolean {
+  return item.status === 'failed' && item.errorCode !== 'entity_too_large';
 }
 
 function describeError(error: unknown): { message: string; code?: string } {
@@ -239,7 +259,19 @@ export function createUploadManager(options: UploadManagerOptions): UploadManage
       delete task.errorCode;
     }
     stopRequests(task);
+    if (isUploadGone(error)) {
+      forgetUpload(task);
+    }
     changed();
+  }
+
+  /**
+   * Drops the multipart upload of a task and its parts: the next attempt
+   * creates a new upload and sends every part.
+   */
+  function forgetUpload(task: Task) {
+    delete task.upload;
+    task.parts = [];
   }
 
   /** Aborts the requests of a task; their parts go back to pending. */
@@ -394,6 +426,8 @@ export function createUploadManager(options: UploadManagerOptions): UploadManage
           } catch (error) {
             fail(task, error);
             void abortOnServer(task);
+            // The upload is aborted: a retry needs a new one.
+            forgetUpload(task);
           }
         },
         (error: unknown) => {
@@ -592,7 +626,7 @@ export function createUploadManager(options: UploadManagerOptions): UploadManage
     },
     retry(id) {
       const task = find(id);
-      if (!task || task.status !== 'failed') {
+      if (!task || !canRetry(task)) {
         return;
       }
       task.status = 'queued';

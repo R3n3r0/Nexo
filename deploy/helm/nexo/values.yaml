@@ -34,7 +34,11 @@ auth:
   # -- Root user (at least 3 characters).
   rootUser: admin
   # -- Root password (at least 8 characters). Empty: a random one is
-  # generated at install and kept on upgrades (see NOTES).
+  # generated at install and kept on upgrades (see NOTES); this needs Helm
+  # to read the cluster, so helm template, a client-side --dry-run and
+  # GitOps tools (Argo CD) refuse an empty password: set this value or
+  # existingSecret there. The password must never change once the cluster
+  # holds data (the nodes would no longer open their IAM store).
   rootPassword: ""
   # -- Existing Secret with the root credentials; when set, rootUser and
   # rootPassword are ignored.

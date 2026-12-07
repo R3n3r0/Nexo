@@ -436,7 +436,14 @@ func testReadWriteAllAndDelete(t *testing.T, f Factory) {
 	require.NoError(t, err)
 }
 
-// testFaultyDrive makes the drive unwritable; root bypasses permissions.
+// testFaultyDrive makes the volume directory unwritable; root bypasses
+// permissions. A write that needs the directory fails with ErrFaultyDisk
+// and records no version. A drive keeping its metadata in the metadata
+// log (in the system volume) stores the version of an inline object as a
+// log record, outside the volume directory: that write is durable and
+// readable, so it succeeds, and the first write that needs the directory
+// (a data directory) reports the fault; with xl.meta files every write
+// needs it.
 func testFaultyDrive(t *testing.T, f Factory) {
 	if os.Geteuid() == 0 {
 		t.Skip("permissions are not enforced for root")
@@ -444,11 +451,25 @@ func testFaultyDrive(t *testing.T, f Factory) {
 	ctx := context.Background()
 	s, dir := open(t, f)
 	require.NoError(t, s.MakeVol(ctx, "b"))
+	_, err := os.Stat(filepath.Join(dir, domain.SystemBucket, storage.MetaLogDir))
+	logged := err == nil
 	volDir := filepath.Join(dir, "b")
 	require.NoError(t, os.Chmod(volDir, 0o500))       // #nosec G302 -- a directory of a test drive made read-only
 	t.Cleanup(func() { _ = os.Chmod(volDir, 0o750) }) // #nosec G302 -- restores the permissions of a test directory
-	err := s.WriteMetadata(ctx, "b", "k", version("", time.Now(), 1))
+
+	_, err = putObject(ctx, s, "b", "big", "", time.Now(), payloadFor(1, storage.SmallFileThreshold))
 	assert.ErrorIs(t, err, domain.ErrFaultyDisk)
+	_, err = s.ReadVersion(ctx, "b", "big", "", storage.ReadOptions{})
+	assert.ErrorIs(t, err, domain.ErrObjectNotFound, "a failed commit records no version")
+
+	err = s.WriteMetadata(ctx, "b", "k", version("", time.Now(), 1))
+	if !logged {
+		assert.ErrorIs(t, err, domain.ErrFaultyDisk)
+		return
+	}
+	require.NoError(t, err, "the record of an inline object is in the log")
+	_, err = s.ReadVersion(ctx, "b", "k", "", storage.ReadOptions{})
+	require.NoError(t, err)
 }
 
 func testCreateFileLargeStream(t *testing.T, f Factory) {

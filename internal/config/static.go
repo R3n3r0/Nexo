@@ -47,6 +47,9 @@ type Static struct {
 	// read from flags or files, only from the environment (or *_FILE).
 	RootUser     string `json:"-"`
 	RootPassword string `json:"-"`
+	// Warnings are the problems of the configuration that do not prevent
+	// the start, logged by the server (and printed by --dry-run).
+	Warnings []string `json:"-"`
 	// Region is the default bucket region.
 	Region string `json:"region"`
 	// Domain enables virtual-host style requests for *.Domain.

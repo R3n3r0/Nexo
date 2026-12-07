@@ -149,6 +149,12 @@ func (s *service) Key(ctx context.Context, src Source, period int) ([]byte, erro
 	if prot == nil {
 		return nil, fmt.Errorf("%w: %s/%s is not a protected video", domain.ErrNotFound, src.Bucket, src.Key)
 	}
+	// A marked stream plays only the renditions with both variants: the
+	// key of the source (or of an unmarked rendition) would decrypt the
+	// unmarked segments any other route serves.
+	if forensicViewer(src, prot) && src.variantB == "" {
+		return nil, errForensicNotReady(src)
+	}
 	c, err := s.load(ctx, src)
 	if err != nil {
 		return nil, err

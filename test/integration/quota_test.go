@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -18,7 +19,8 @@ import (
 // TestBucketQuota (TS-I-16, docs/05 T-7.7): the writes beyond the hard
 // quota of a bucket are refused with 507 XNexoQuotaExceeded and write
 // nothing: PutObject (declared length or streamed), CopyObject and
-// CompleteMultipartUpload; a delete frees the space at once. The usage of
+// UploadPart, whose parts count until the upload is completed or aborted;
+// a delete frees the space at once. The usage of
 // the whole deployment counts: in a cluster the writes go to every node.
 //
 // covers: S-BKT-09
@@ -69,26 +71,32 @@ func TestBucketQuota(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, putSize("d", 600<<10), "the space of the deleted object is free")
 
-	// A multipart upload whose parts fit one by one but not together is
-	// refused at its completion.
+	// The parts of an upload in progress count: a part that does not fit
+	// with the parts already stored is refused, and so is any other write,
+	// until the upload is completed or aborted.
 	_, err = e.srv.Buckets.SetQuota(ctx, qb, bucket.Quota{Size: 8 << 20})
 	require.NoError(t, err)
 	up, err := e.root.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: aws.String(qb), Key: aws.String("mpu")})
 	require.NoError(t, err)
-	var parts []types.CompletedPart
-	for i, n := range []int{partSize, 3 << 20} {
-		out, err := e.root.UploadPart(ctx, &s3.UploadPartInput{Bucket: aws.String(qb), Key: aws.String("mpu"), UploadId: up.UploadId,
-			PartNumber: aws.Int32(int32(i + 1)), Body: bytes.NewReader(make([]byte, n))})
-		require.NoError(t, err, "part %d fits", i+1)
-		parts = append(parts, types.CompletedPart{PartNumber: aws.Int32(int32(i + 1)), ETag: out.ETag})
+	uploadPart := func(n int32, size int) (*s3.UploadPartOutput, error) {
+		return e.root.UploadPart(ctx, &s3.UploadPartInput{Bucket: aws.String(qb), Key: aws.String("mpu"), UploadId: up.UploadId,
+			PartNumber: aws.Int32(n), Body: bytes.NewReader(make([]byte, size))})
 	}
-	_, err = e.root.CompleteMultipartUpload(ctx, &s3.CompleteMultipartUploadInput{Bucket: aws.String(qb), Key: aws.String("mpu"), UploadId: up.UploadId,
-		MultipartUpload: &types.CompletedMultipartUpload{Parts: parts}})
-	requireQuota(err, "the completed object exceeds the quota")
-	assert.False(t, exists("mpu"))
-	// With more room the same upload completes.
+	out1, err := uploadPart(1, partSize)
+	require.NoError(t, err, "part 1 fits")
+	// In a cluster the other nodes count the part with their next walk,
+	// once their base is older than the refresh interval (1 s).
+	time.Sleep(1100 * time.Millisecond)
+	_, err = uploadPart(2, 3<<20)
+	requireQuota(err, "part 2 does not fit with part 1")
+	requireQuota(putSize("e", 3<<20), "nor does an object")
+	// With more room the upload goes on and completes: the completion
+	// adds no byte.
 	_, err = e.srv.Buckets.SetQuota(ctx, qb, bucket.Quota{Size: 16 << 20})
 	require.NoError(t, err)
+	out2, err := uploadPart(2, 3<<20)
+	require.NoError(t, err)
+	parts := []types.CompletedPart{{PartNumber: aws.Int32(1), ETag: out1.ETag}, {PartNumber: aws.Int32(2), ETag: out2.ETag}}
 	_, err = e.root.CompleteMultipartUpload(ctx, &s3.CompleteMultipartUploadInput{Bucket: aws.String(qb), Key: aws.String("mpu"), UploadId: up.UploadId,
 		MultipartUpload: &types.CompletedMultipartUpload{Parts: parts}})
 	require.NoError(t, err)

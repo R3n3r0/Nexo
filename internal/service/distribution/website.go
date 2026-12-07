@@ -660,14 +660,29 @@ func (w *website) serveAllowed(ctx context.Context, c *compiledDistribution, req
 			return w.notFound(ctx, c, req, b)
 		}
 		if _, err := w.deps.Objects.GetObjectInfo(ctx, c.d.Origin.Bucket, index, object.GetObjectOptions{}); err == nil {
-			loc := req.EscapedPath + "/"
+			loc := dirLocation(req.EscapedPath)
 			if req.RawQuery != "" {
 				loc += "?" + req.RawQuery
+			}
+			if !safeRedirectTarget(loc) {
+				return w.notFound(ctx, c, req, b)
 			}
 			return w.redirectTo(http.StatusFound, loc)
 		}
 	}
 	return w.notFound(ctx, c, req, b)
+}
+
+// dirLocation returns the location of the directory "dir/" of the path
+// "dir": the slashes leading it after the first are escaped, the same key
+// without a protocol-relative location ("//docs/" would send the browser
+// to the host "docs").
+func dirLocation(escapedPath string) string {
+	rest := strings.TrimLeft(escapedPath, "/")
+	if extra := len(escapedPath) - len(rest) - 1; extra > 0 {
+		return "/" + strings.Repeat("%2F", extra) + rest + "/"
+	}
+	return escapedPath + "/"
 }
 
 // refuse answers a refusal of the access: with the error page of its

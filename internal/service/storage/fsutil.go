@@ -134,6 +134,16 @@ func (s *xlStorage) mkdirAll(dir, base string) error {
 	var err error
 	for range reliableRetries {
 		err = os.Mkdir(dir, fs.FileMode(s.opts.dirPerm))
+		if errors.Is(err, syscall.EINVAL) {
+			// macOS (APFS) answers EINVAL instead of ENOENT to a mkdir in
+			// a directory being removed: the parent is checked as for
+			// ENOENT, or the mkdir tried again.
+			if _, perr := os.Lstat(filepath.Dir(dir)); errors.Is(perr, fs.ErrNotExist) {
+				err = perr
+			} else {
+				continue
+			}
+		}
 		switch {
 		case err == nil:
 			// The entry of the new directory must reach the disk before

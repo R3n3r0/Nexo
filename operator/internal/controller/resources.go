@@ -30,6 +30,11 @@ const (
 	// topology, the root credentials, the KMS key): pods that differ cannot
 	// form a cluster with the others, so they are all replaced together.
 	annotationShared = "nexo.r3n3r0.github.io/shared-hash"
+	// annotationRootPassword, on the StatefulSet of a pool, is the hash of
+	// the root password its nodes were started with. The root password
+	// derives the key of the IAM store and of the sealed data: a node started
+	// with another one cannot open them (ErrWrongKey), and there is no re-key.
+	annotationRootPassword = "nexo.r3n3r0.github.io/root-password-hash"
 )
 
 // Ports of the server.
@@ -47,6 +52,10 @@ const (
 	// caKey is the key of the CA in a TLS Secret (cert-manager).
 	caKey = "ca.crt"
 )
+
+// LabelCluster names the cluster of a pod: the cache of the operator holds
+// only the pods that carry it.
+const LabelCluster = labelCluster
 
 func headlessName(c *nexov1.NexoCluster) string { return c.Name + "-hl" }
 func consoleName(c *nexov1.NexoCluster) string  { return c.Name + "-console" }
@@ -134,6 +143,12 @@ func sharedHash(c *nexov1.NexoCluster, secrets ...*corev1.Secret) string {
 		}
 	}
 	return hashOf(endpoints(c), data)
+}
+
+// rootPasswordHash is the digest of the root password of a cluster, salted
+// with the UID of the cluster.
+func rootPasswordHash(c *nexov1.NexoCluster, creds *corev1.Secret) string {
+	return hashOf(c.UID, creds.Data[orDefault(c.Spec.Credentials.PasswordKey, defaultPasswordKey)])
 }
 
 // podTemplate returns the pod template of a pool, its hashes in its
@@ -280,7 +295,7 @@ func podTemplate(c *nexov1.NexoCluster, p nexov1.PoolSpec, shared string) corev1
 // statefulSet returns the StatefulSet of a pool. Its pods are replaced by
 // the operator (OnDelete), never by the StatefulSet controller; the claims
 // of the drives are kept when the StatefulSet is deleted or scaled.
-func statefulSet(c *nexov1.NexoCluster, p nexov1.PoolSpec, shared string) *appsv1.StatefulSet {
+func statefulSet(c *nexov1.NexoCluster, p nexov1.PoolSpec, shared, rootPassword string) *appsv1.StatefulSet {
 	claims := make([]corev1.PersistentVolumeClaim, 0, p.VolumesPerServer)
 	for i := 1; i <= int(p.VolumesPerServer); i++ {
 		claims = append(claims, corev1.PersistentVolumeClaim{
@@ -293,7 +308,8 @@ func statefulSet(c *nexov1.NexoCluster, p nexov1.PoolSpec, shared string) *appsv
 		})
 	}
 	return &appsv1.StatefulSet{
-		ObjectMeta: metav1.ObjectMeta{Name: poolName(c, p), Namespace: c.Namespace, Labels: labels(c)},
+		ObjectMeta: metav1.ObjectMeta{Name: poolName(c, p), Namespace: c.Namespace, Labels: labels(c),
+			Annotations: map[string]string{annotationRootPassword: rootPassword}},
 		Spec: appsv1.StatefulSetSpec{
 			Replicas:            ptr.To(p.Servers),
 			ServiceName:         headlessName(c),

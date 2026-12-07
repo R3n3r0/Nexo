@@ -70,8 +70,27 @@ type Deps struct {
 	// (docs/10 §10.1) as a resource-based source next to the bucket
 	// policy. Optional: without it no access rule is evaluated.
 	AccessRules AccessRules
-	Clock       clock.Clock
-	Logger      *slog.Logger
+	// PublicAccess, when set, reports the block public access of the
+	// buckets: while it is in effect the public statements of a bucket
+	// policy grant nothing to anonymous callers. Optional: without it
+	// bucket policies are evaluated as written.
+	PublicAccess PublicAccessBlock
+	Clock        clock.Clock
+	Logger       *slog.Logger
+}
+
+// PublicAccessBlock reports the block public access of a bucket (cluster
+// or bucket level, docs/10 §10.1) for its bucket policy, with the
+// semantics of S3: RestrictPublicBuckets while it is in effect (the
+// public statements, IsPublic, grant nothing to anonymous callers) and,
+// in the reject mode, BlockPublicPolicy too (a public bucket policy is
+// refused when saved, ErrPublicPolicyBlocked).
+// accessrule.NewPublicAccessBlock implements it.
+type PublicAccessBlock interface {
+	// PublicAccessBlock reports whether the block public access is in
+	// effect on bucket and whether its mode is reject. An error means
+	// that the setting cannot be read.
+	PublicAccessBlock(ctx context.Context, bucket string) (blocked, reject bool, err error)
 }
 
 // AccessRules evaluates the access rules of a bucket for a request
@@ -215,6 +234,9 @@ type PolicyStore interface {
 	Get(ctx context.Context, name string) (Named, error)
 	// Set creates or replaces the policy named p.Name.
 	Set(ctx context.Context, p Named) error
+	// Create creates the policy named p.Name only when no policy has that
+	// name, atomically: domain.ErrConflict when one exists.
+	Create(ctx context.Context, p Named) error
 	// Delete removes a named policy; domain.ErrPolicyNotFound when missing.
 	Delete(ctx context.Context, name string) error
 	// List returns every stored policy, sorted by name.
@@ -514,6 +536,10 @@ type Service interface {
 	// read-only (domain.ErrInvalidArgument) and identity policies may not
 	// name a Principal.
 	SetPolicy(ctx context.Context, name string, p *domain.Policy) error
+	// CreatePolicy is SetPolicy for a new name only: an existing policy
+	// (built-in or stored) is domain.ErrConflict, decided atomically by
+	// the store (PolicyStore.Create).
+	CreatePolicy(ctx context.Context, name string, p *domain.Policy) error
 	// GetPolicy returns a copy of a named policy (built-in or stored), or
 	// domain.ErrPolicyNotFound.
 	GetPolicy(ctx context.Context, name string) (*domain.Policy, error)
@@ -558,6 +584,10 @@ type Args struct {
 	BucketPolicy *domain.Policy
 	// Now is the evaluation time (default: the engine clock).
 	Now time.Time
+
+	// ignoreBlock evaluates the bucket policy as written, without the
+	// block public access (DetectPreset reports what a document grants).
+	ignoreBlock bool
 }
 
 // Request describes the S3 request an action is authorized for: the facts
@@ -682,6 +712,10 @@ const (
 	MismatchAction    Mismatch = "action"
 	MismatchResource  Mismatch = "resource"
 	MismatchCondition Mismatch = "condition"
+	// MismatchBlockedPublic marks a public statement of a bucket policy
+	// ignored for an anonymous caller because public access is blocked
+	// (cluster or bucket).
+	MismatchBlockedPublic Mismatch = "blocked-public"
 )
 
 // EvaluatedStatement is the outcome of one statement in the simulator.

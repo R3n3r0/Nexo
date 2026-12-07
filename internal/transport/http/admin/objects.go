@@ -89,7 +89,7 @@ func (h *objectRoutes) routes() []route {
 		{http.MethodPost, "/buckets/{bucket}/objects/folder", byService(policy.ActionPutObject), h.folder},
 		{http.MethodPost, "/buckets/{bucket}/objects/rename", byService(policy.ActionGetObject, policy.ActionPutObject, policy.ActionDeleteObject, policy.ActionListBucket), h.rename},
 		{http.MethodPost, "/buckets/{bucket}/objects/restore", byService(policy.ActionGetObjectVersion, policy.ActionPutObject), h.restore},
-		{http.MethodPut, "/buckets/{bucket}/objects/tags", onObject(policy.ActionPutObjectTagging).orVersion(policy.ActionPutObjectVersionTagging), h.putTags},
+		{http.MethodPut, "/buckets/{bucket}/objects/tags", byService(policy.ActionPutObjectTagging, policy.ActionPutObjectVersionTagging), h.putTags},
 		{http.MethodGet, "/buckets/{bucket}/objects/download", read, h.download},
 		{http.MethodGet, "/buckets/{bucket}/objects/preview", read, h.preview},
 		// The HLS presentation of a video (?key=&versionId=; the URIs of
@@ -465,7 +465,7 @@ func (h *objectRoutes) putTags(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	tags, err := h.deps.Browser.SetTags(r.Context(), adminsvc.SetTagsInput{Bucket: bucketName(r), Key: q.Get("key"), VersionID: q.Get("versionId"), Tags: in.Tags})
+	tags, err := h.deps.Browser.SetTags(r.Context(), adminsvc.SetTagsInput{Requester: requesterOf(r), Bucket: bucketName(r), Key: q.Get("key"), VersionID: q.Get("versionId"), Tags: in.Tags})
 	if err != nil {
 		h.fail(w, r, err)
 		return

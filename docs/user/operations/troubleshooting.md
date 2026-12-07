@@ -17,6 +17,7 @@ With `--debug` every `nexoctl` command prints the HTTP requests and responses on
 | Message | Cause and remedy |
 |---------|------------------|
 | `root user is required (NEXO_ROOT_USER, at least 3 characters)` / `root password is required (… at least 8 characters)` / `root password must be at least 8 characters (NEXO_ROOT_PASSWORD has 5)` | Root credentials missing or too short. With systemd: `NEXO_ROOT_PASSWORD` in `/etc/default/nexo` (empty after the package installation) |
+| Warning `NEXO_ROOT_PASSWORD starts or ends with whitespace, which NEXO_ROOT_PASSWORD_FILE would trim` (or another secret variable) at startup | The variable has a leading or trailing space, tab or newline and is used as it is; a `_FILE` is trimmed, so the same value would give another secret once moved to a file. On a deployment that already holds data keep the value exactly as it is (the root password cannot change, no re-key yet); on a new one remove the whitespace |
 | `drive path must be absolute: "./data"` | Use absolute paths (`$PWD/data`, `/srv/nexo`) |
 | `either all or none of the arguments must contain ellipsis patterns` | Do not mix arguments with `{1...4}` and without |
 | `… is not writable by this user (uid …)` | Owner or permissions of the drive: `chown nexo:nexo` (systemd) or `chown 65532:65532` (Docker); with systemd also `ReadWritePaths=` in the drop-in |
@@ -130,7 +131,7 @@ bandwidth.
 
 | Code | Meaning |
 |------|---------|
-| `XNexoQuotaExceeded` (507) | bucket quota exceeded (`nexoctl quota info local/bucket`) |
+| `XNexoQuotaExceeded` (507) | bucket quota exceeded (`nexoctl quota info local/bucket`); the parts of the multipart uploads in progress count until the upload is completed or aborted (`nexoctl rm --incomplete --recursive --force local/bucket/`) |
 | `XNexoStorageFull` (507) | drives full: free some space or add a pool |
 | `XNexoParentIsObject` (400) | a key cannot also be the prefix of other keys: `a/b` exists and `a/b/c` is written |
 | `XNexoObjectExistsAsDirectory` (400) | the opposite case: `a/b/c` exists and `a/b` is written |

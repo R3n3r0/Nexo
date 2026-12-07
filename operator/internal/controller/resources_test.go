@@ -51,7 +51,7 @@ func TestStatefulSet(t *testing.T) {
 	c := testCluster()
 	c.Spec.KMS = &nexov1.KMSSpec{SecretName: "kms"}
 	c.Spec.TLS = &nexov1.TLSSpec{SecretName: "certs"}
-	sts := statefulSet(c, c.Spec.Pools[0], "shared")
+	sts := statefulSet(c, c.Spec.Pools[0], "shared", "root")
 	assert.Equal(t, "lake-p0", sts.Name)
 	assert.Equal(t, int32(4), *sts.Spec.Replicas)
 	assert.Equal(t, "lake-hl", sts.Spec.ServiceName)
@@ -82,6 +82,8 @@ func TestStatefulSet(t *testing.T) {
 	assert.Equal(t, "p0", sts.Spec.Template.Labels[labelPool])
 	assert.Equal(t, "shared", sts.Spec.Template.Annotations[annotationShared])
 	assert.NotEmpty(t, sts.Spec.Template.Annotations[annotationTemplate])
+	assert.Equal(t, "root", sts.Annotations[annotationRootPassword])
+	assert.NotContains(t, sts.Spec.Template.Annotations, annotationRootPassword, "not part of the pod template")
 }
 
 // TestHashes: a new image changes the template of the pods but not what the
@@ -104,6 +106,15 @@ func TestHashes(t *testing.T) {
 	c.Spec.Pools = c.Spec.Pools[:1]
 	rotated := &corev1.Secret{Data: map[string][]byte{"root-user": []byte("admin"), "root-password": []byte("other")}}
 	assert.NotEqual(t, shared, sharedHash(c, rotated), "new root credentials")
+
+	// The hash of the root password: the password only, per cluster.
+	root := rootPasswordHash(c, creds)
+	renamed := &corev1.Secret{Data: map[string][]byte{"root-user": []byte("root"), "root-password": []byte("secret")}}
+	assert.Equal(t, root, rootPasswordHash(c, renamed), "another root user")
+	assert.NotEqual(t, root, rootPasswordHash(c, rotated), "another root password")
+	other := testCluster()
+	other.UID = "another-cluster"
+	assert.NotEqual(t, root, rootPasswordHash(other, creds), "salted with the cluster")
 }
 
 // TestValidate: the pools created keep their order and size; new pools are

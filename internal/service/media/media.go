@@ -15,6 +15,7 @@ import (
 
 	"github.com/r3n3r0/nexo/internal/domain"
 	"github.com/r3n3r0/nexo/internal/service/object"
+	"github.com/r3n3r0/nexo/internal/service/sysstore"
 )
 
 // Deps are the dependencies of the service.
@@ -24,7 +25,10 @@ type Deps struct {
 	// Protections returns the download protection of the buckets
 	// (optional: no video is protected without it).
 	Protections Protections
-	Logger      *slog.Logger
+	// Store keeps the trace records of the forensic watermark, shared by
+	// the nodes (required by RecordTrace).
+	Store  sysstore.Store
+	Logger *slog.Logger
 }
 
 type service struct {
@@ -36,10 +40,26 @@ type service struct {
 
 // cached is a parsed presentation and its init segment, built once.
 type cached struct {
-	p        *presentation
-	initOnce sync.Once
-	init     []byte
-	initErr  error
+	p      *presentation
+	initMu sync.Mutex
+	init   []byte
+}
+
+// initSegment returns the init segment of the presentation, built at the
+// first request: a failure is not kept (the next request builds it
+// again), so that an empty init segment is never served.
+func (c *cached) initSegment() ([]byte, error) {
+	c.initMu.Lock()
+	defer c.initMu.Unlock()
+	if c.init != nil {
+		return c.init, nil
+	}
+	init, err := c.p.initSegment()
+	if err != nil {
+		return nil, err
+	}
+	c.init = init
+	return init, nil
 }
 
 var _ Service = (*service)(nil)
@@ -285,8 +305,7 @@ func (s *service) Init(ctx context.Context, src Source) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	c.initOnce.Do(func() { c.init, c.initErr = c.p.initSegment() })
-	return c.init, c.initErr
+	return c.initSegment()
 }
 
 // Segment implements Service.

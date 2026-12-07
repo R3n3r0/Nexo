@@ -11,8 +11,10 @@ della bucket policy o delle [regole di accesso](access-rules.md)), altrimenti la
 - Usalo solo per amministrare: per le applicazioni crea utenti o access key con i permessi minimi.
 - `nexoctl admin config set local api root_access=off` impedisce l'uso delle credenziali root sull'API
   S3 (la console e l'Admin API restano accessibili, così si può sempre riattivare).
-- Cambiare la password root richiede di riavviare tutti i nodi con il nuovo valore; le credenziali root
-  firmano anche i token tra i nodi e cifrano l'export IAM.
+- La password root non si può cambiare quando il deployment contiene dati: deriva la chiave dello store IAM
+  e dei dati sigillati sui dischi, e un nodo avviato con un'altra password rifiuta di partire (chiave
+  errata). Non esiste ancora un re-key: sceglila all'installazione e conservala. Le credenziali root firmano
+  anche i token tra i nodi e cifrano l'export IAM.
 
 ## Utenti e gruppi
 
@@ -185,6 +187,13 @@ delle distribuzioni) senza `s3:GetObject`, che scarica l'originale. Una bucket p
 
 Chi può leggere un oggetto (`s3:GetObject`) può anche riprodurlo in streaming.
 
+Una bucket policy governa solo le azioni `s3:` e `nexo:`: `"Action": "*"` è rifiutata (scrivere `s3:*`) e nessuno
+statement, `NotAction` compreso, raggiunge le azioni `admin:` sul bucket.
+
+Il suo `Principal` nomina utenti: `"alice"` o `"arn:aws:iam::<account>:user/alice"` corrispondono all'utente, alle sue
+access key e alle sue credenziali temporanee; una singola access key si nomina `"accesskey:CHIAVE"`, come nelle regole
+di accesso (un nome semplice non corrisponde mai all'id di una access key).
+
 ### Simulatore
 
 Prima di applicare una policy, o per capire un `AccessDenied`:
@@ -267,6 +276,10 @@ La risposta XML contiene `AccessKeyId`, `SecretAccessKey`, `SessionToken` ed `Ex
 temporanee non possono a loro volta chiamare `AssumeRole`. Un URL presigned firmato con credenziali STS
 scade al più tardi con la sessione.
 
+La firma deve coprire il form della richiesta, che porta la session policy e la durata:
+`X-Amz-Content-Sha256: UNSIGNED-PAYLOAD` e i payload `STREAMING-*` sono rifiutati con un body (gli SDK AWS,
+l'AWS CLI e `curl --aws-sigv4` lo firmano).
+
 ## Federazione delle identità (OpenID Connect, LDAP)
 
 Gli utenti di un provider di identità esterno accedono alla console e ottengono credenziali temporanee senza un
@@ -296,7 +309,7 @@ nexoctl admin config set local identity_openid enable=on \
 | `scopes` | `openid,profile,email` | scope del login della console |
 | `claim_name` | `policy` | claim con le policy di Nexo (stringa separata da virgole o array) |
 | `groups_claim` | `groups` | claim con i gruppi |
-| `username_claim` | `preferred_username` | nome dell'utente (poi `email`, poi `sub`) |
+| `username_claim` | `preferred_username` | nome dell'utente (poi `email` se `email_verified` è true, poi `sub`) |
 | `display_name` | `SSO` | etichetta del pulsante nella pagina di login |
 | `redirect_uri` | URL della console + `/api/v1/auth/openid/callback` | il redirect URI registrato nel provider |
 
@@ -305,6 +318,12 @@ La pagina di login mostra **Accedi con <display_name>**: la console esegue l'aut
 `--browser-redirect-url` impostato è `<quell'URL>/api/v1/auth/openid/callback`, altrimenti l'URL della console
 come lo raggiunge il browser. La sessione della console dura quanto la durata di sessione configurata (12 ore),
 non quanto l'ID token.
+
+Il primo login lega il nome utente (`openid:<username>`) all'issuer e al `sub` del suo token: un token
+successivo che nomina lo stesso utente con un altro subject o issuer viene rifiutato (403), così un utente che
+può cambiare il proprio `preferred_username` nel provider non si appropria delle policy, delle condivisioni e
+della home directory di un altro utente. Il principal resta `openid:<username>`. Cambiare provider (un altro
+issuer) rifiuta quindi i nomi già usati: preferisci un `username_claim` che gli utenti non possono modificare.
 
 Le applicazioni scambiano un ID token con credenziali S3 tramite `AssumeRoleWithWebIdentity` (senza firma;
 l'audience del token deve essere `client_id`):
@@ -332,7 +351,10 @@ chiaro, solo per i test. Nexo si autentica con l'account di lookup, cerca l'uten
 (`%s` è lo username con escape; deve corrispondere esattamente una voce), si autentica come l'utente per
 verificare la password, poi elenca i suoi gruppi con `group_search_filter` (`%d` è il DN dell'utente, `%s` lo
 username), nominati da `group_name_attribute` (default `cn`). Per Active Directory usa `(sAMAccountName=%s)` e
-`(&(objectClass=group)(member=%d))`. Cinque tentativi falliti in un minuto bloccano uno username per un minuto.
+`(&(objectClass=group)(member=%d))`. Il nome utente è il valore dell'attributo del filtro come lo memorizza la directory
+(`Alice` e `alice` sono lo stesso `ldap:<nome>`), oppure il nome digitato in minuscolo quando il filtro confronta
+più attributi. Cinque tentativi falliti di un client in un minuto bloccano quel client su quello username per
+un minuto; gli altri client possono ancora accedere con esso.
 
 La pagina di login della console offre allora **Directory (LDAP)**. Le applicazioni usano
 `AssumeRoleWithLDAPIdentity` (campi `LDAPUsername` e `LDAPPassword` nel body, mai nell'URL):

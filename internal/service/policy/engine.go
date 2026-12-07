@@ -75,6 +75,12 @@ func (s *service) Validate(_ context.Context, p *domain.Policy) error {
 
 // ParseBucketPolicy implements Service.
 func (s *service) ParseBucketPolicy(_ context.Context, bucket string, raw []byte) (*domain.Policy, error) {
+	return s.parseBucketPolicy(bucket, raw, false)
+}
+
+// parseBucketPolicy is ParseBucketPolicy; stored relaxes the rules that
+// newer versions added for the documents already saved (validateBucketRules).
+func (s *service) parseBucketPolicy(bucket string, raw []byte, stored bool) (*domain.Policy, error) {
 	p, offsets, err := parseDocument(raw, s.opts.maxPolicySize)
 	if err != nil {
 		return nil, err
@@ -83,7 +89,7 @@ func (s *service) ParseBucketPolicy(_ context.Context, bucket string, raw []byte
 		locateStatement(err, offsets, raw)
 		return nil, err
 	}
-	if err := validateBucketRules(bucket, p); err != nil {
+	if err := validateBucketRules(bucket, p, stored); err != nil {
 		locateStatement(err, offsets, raw)
 		return nil, err
 	}
@@ -95,7 +101,7 @@ func (s *service) ValidateBucketPolicy(_ context.Context, bucket string, p *doma
 	if err := validatePolicy(p, s.opts.maxPolicySize); err != nil {
 		return err
 	}
-	return validateBucketRules(bucket, p)
+	return validateBucketRules(bucket, p, false)
 }
 
 // locateStatement adds the position of the offending statement to a
@@ -134,6 +140,28 @@ func (s *service) SetPolicy(ctx context.Context, name string, p *domain.Policy) 
 	named := Named{Name: name, Policy: clonePolicy(p), UpdatedAt: s.deps.Clock.Now().UTC()}
 	if err := s.deps.Store.Set(ctx, named); err != nil {
 		return fmt.Errorf("policy: save %s: %w", name, err)
+	}
+	return nil
+}
+
+// CreatePolicy implements Service: SetPolicy, but the store creates the
+// policy only when the name is free (PolicyStore.Create).
+func (s *service) CreatePolicy(ctx context.Context, name string, p *domain.Policy) error {
+	if _, ok := s.builtins[name]; ok {
+		return fmt.Errorf("%w: policy %q already exists", domain.ErrConflict, name)
+	}
+	if !validPolicyName(name) {
+		return fmt.Errorf("%w: invalid policy name %q", domain.ErrInvalidArgument, name)
+	}
+	if err := s.Validate(ctx, p); err != nil {
+		return err
+	}
+	if err := validateIdentityRules(p); err != nil {
+		return err
+	}
+	named := Named{Name: name, Policy: clonePolicy(p), UpdatedAt: s.deps.Clock.Now().UTC()}
+	if err := s.deps.Store.Create(ctx, named); err != nil {
+		return fmt.Errorf("policy: create %s: %w", name, err)
 	}
 	return nil
 }

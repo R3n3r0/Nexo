@@ -8,14 +8,18 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
+	"github.com/r3n3r0/nexo/internal/clock"
 	"github.com/r3n3r0/nexo/internal/domain"
 	"github.com/r3n3r0/nexo/internal/service/bucket"
 	"github.com/r3n3r0/nexo/internal/service/object"
+	objectmock "github.com/r3n3r0/nexo/internal/service/object/mock"
 	"github.com/r3n3r0/nexo/internal/service/policy"
+	"github.com/r3n3r0/nexo/internal/transport/http/httpx"
 	"github.com/r3n3r0/nexo/internal/transport/http/middleware"
 	"github.com/r3n3r0/nexo/internal/transport/http/s3"
 )
@@ -347,4 +351,39 @@ func TestPostObjectAuthorizesTheSigner(t *testing.T) {
 	body, ct := postForm(map[string]string{"key": "k", "policy": "p", "x-amz-signature": "s"}, "f.txt", "x")
 	rec := f.serve(request(http.MethodPost, "/b", body, "Content-Type", ct))
 	requireError(t, rec, http.StatusForbidden, "AccessDenied")
+}
+
+// TestExistingObjectTagLookupFailsClosed is a regression test: when a deny
+// depends on s3:ExistingObjectTag/<key> and the tags of the object cannot
+// be read (no quorum), the request fails instead of being decided
+// without them; a missing object has no tags.
+func TestExistingObjectTagLookupFailsClosed(t *testing.T) {
+	ctx := context.Background()
+	engine := policy.New(policy.Deps{Clock: clock.NewFake(now)})
+	require.NoError(t, engine.SetPolicy(ctx, "no-secret", &domain.Policy{Version: domain.PolicyVersion, Statement: domain.Statements{
+		{Effect: domain.Allow, Action: domain.StringSet{"s3:GetObject"}, Resource: domain.StringSet{"arn:aws:s3:::b/*"}},
+		{Effect: domain.Deny, Action: domain.StringSet{"s3:GetObject"}, Resource: domain.StringSet{"arn:aws:s3:::b/*"},
+			Condition: domain.Condition{"StringEquals": {"s3:ExistingObjectTag/class": {"secret"}}}},
+	}}))
+	objects := objectmock.NewService(t)
+	enc := httpx.New()
+	api := s3.NewAPI(s3.APIDeps{Enc: enc}, s3.NewObjectRoutes(s3.ObjectDeps{Objects: objects, Policy: engine, Enc: enc, Clock: clock.NewFake(now)}))
+	r := chi.NewRouter()
+	api.Register(r)
+	alice := &domain.Identity{AccessKey: "alice", PolicyNames: []string{"no-secret"}}
+	get := func() *httptest.ResponseRecorder {
+		req := request(http.MethodGet, "/b/k", "")
+		return serve(r, req.WithContext(middleware.WithIdentity(req.Context(), alice)))
+	}
+
+	objects.EXPECT().GetObjectInfo(mock.Anything, "b", "k", mock.Anything).Return(domain.ObjectInfo{}, domain.ErrReadQuorum).Once()
+	requireError(t, get(), http.StatusServiceUnavailable, "SlowDownRead")
+
+	objects.EXPECT().GetObjectInfo(mock.Anything, "b", "k", mock.Anything).Return(domain.ObjectInfo{Tags: map[string]string{"class": "secret"}}, nil).Once()
+	requireError(t, get(), http.StatusForbidden, "AccessDenied")
+
+	// A missing object has no tags: the operation answers NoSuchKey.
+	objects.EXPECT().GetObjectInfo(mock.Anything, "b", "k", mock.Anything).Return(domain.ObjectInfo{}, domain.ErrObjectNotFound).Once()
+	objects.EXPECT().GetObject(mock.Anything, "b", "k", mock.Anything).Return(nil, domain.ErrObjectNotFound).Once()
+	requireError(t, get(), http.StatusNotFound, "NoSuchKey")
 }

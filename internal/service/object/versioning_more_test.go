@@ -412,3 +412,60 @@ func TestEventSequencerFollowsCommits(t *testing.T) {
 		})
 	}
 }
+
+// TestVersionLimits: every write of a version rewrites the xl.meta of its
+// object, which holds all the versions and their inline data. A key with
+// many versions gets no more inline ones (WithInlineVersions), and a key
+// at the maximum (WithMaxVersions) refuses new versions and delete markers
+// with MaxVersionsExceeded until a version is removed; the null version
+// replaces itself and is never refused.
+func TestVersionLimits(t *testing.T) {
+	forEachImplWith(t, []object.Option{object.WithMaxVersions(3), object.WithInlineVersions(2)}, func(t *testing.T, fx *fixture) {
+		ctx := context.Background()
+		require.NoError(t, fx.svc.MakeBucket(ctx, "ver", object.MakeBucketOptions{}))
+		fx.setBucketConfig("ver", object.BucketConfig{Versioning: domain.VersioningEnabled})
+		var versions []domain.ObjectInfo
+		for i := range 3 {
+			fx.clk.Advance(time.Second)
+			versions = append(versions, put(t, fx.svc, "ver", "k", []byte("v"+strconv.Itoa(i))))
+		}
+		assert.True(t, versions[0].Inlined)
+		assert.True(t, versions[1].Inlined)
+		assert.False(t, versions[2].Inlined, "the third version is stored in a data directory")
+		r, err := fx.svc.GetObject(ctx, "ver", "k", object.GetObjectOptions{})
+		require.NoError(t, err)
+		var body bytes.Buffer
+		_, _ = body.ReadFrom(r)
+		_ = r.Close()
+		assert.Equal(t, "v2", body.String())
+
+		tooMany := func(err error) {
+			t.Helper()
+			require.ErrorIs(t, err, domain.ErrInvalidArgument)
+			assert.Equal(t, "MaxVersionsExceeded", s3Code(err))
+		}
+		_, err = fx.svc.PutObject(ctx, object.PutObjectInput{Bucket: "ver", Key: "k", Reader: bytes.NewReader([]byte("v3")), Size: 2})
+		tooMany(err)
+		_, err = fx.svc.DeleteObject(ctx, "ver", "k", object.DeleteObjectOptions{})
+		tooMany(err)
+		up, err := fx.svc.NewMultipartUpload(ctx, object.NewMultipartInput{Bucket: "ver", Key: "k"})
+		require.NoError(t, err)
+		p := uploadPart(t, fx.svc, "ver", "k", up.UploadID, 1, []byte("mp"))
+		_, err = fx.svc.CompleteMultipartUpload(ctx, object.CompleteMultipartInput{Bucket: "ver", Key: "k", UploadID: up.UploadID,
+			Parts: []domain.CompletePart{{Number: 1, ETag: p.ETag}}})
+		tooMany(err)
+
+		// Removing a version makes room.
+		_, err = fx.svc.DeleteObject(ctx, "ver", "k", object.DeleteObjectOptions{VersionID: versions[0].VersionID})
+		require.NoError(t, err)
+		_, err = fx.svc.CompleteMultipartUpload(ctx, object.CompleteMultipartInput{Bucket: "ver", Key: "k", UploadID: up.UploadID,
+			Parts: []domain.CompletePart{{Number: 1, ETag: p.ETag}}})
+		require.NoError(t, err)
+
+		// The null version of an unversioned bucket replaces itself.
+		require.NoError(t, fx.svc.MakeBucket(ctx, "plain", object.MakeBucketOptions{}))
+		for i := range 5 {
+			put(t, fx.svc, "plain", "k", []byte("p"+strconv.Itoa(i)))
+		}
+	})
+}

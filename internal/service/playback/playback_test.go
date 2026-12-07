@@ -2,9 +2,12 @@ package playback_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -66,7 +69,8 @@ func TestNewRequiresKey(t *testing.T) {
 
 // TestIssueVerify: a token plays its video until it expires; a token of
 // another video, another version, another deployment or a tampered one
-// does not; the claims are readable by the player.
+// does not, nor does a token following the current version play an older
+// one; the claims are readable by the player.
 //
 // covers: S-OBJ-17
 func TestIssueVerify(t *testing.T) {
@@ -111,6 +115,8 @@ func TestIssueVerify(t *testing.T) {
 	require.ErrorIs(t, err, domain.ErrAccessDenied, "another version")
 	_, err = svc.Verify(ctx, pinned.Token, "lms", "courses/intro.mp4", "v1")
 	require.NoError(t, err)
+	_, err = svc.Verify(ctx, tok.Token, "lms", "courses/intro.mp4", "v1")
+	require.ErrorIs(t, err, domain.ErrAccessDenied, "a token of the current version, asked for an older one")
 
 	clk.Advance(time.Hour)
 	_, err = svc.Verify(ctx, tok.Token, "lms", "courses/intro.mp4", "")
@@ -142,7 +148,11 @@ func TestIssueValidation(t *testing.T) {
 
 // TestRevocation: a revoked token, or every token of a revoked viewer,
 // stops playing on every node (after the refresh of the other node); a
-// token issued after the revocation of its viewer plays.
+// token issued after the revocation of its viewer plays, even within the
+// same second (a revocation of a viewer stored before, in seconds,
+// revokes that whole second); revoking a session in a bucket leaves the
+// token of another bucket alone, a revocation stored before (by session
+// id alone) still applies.
 //
 // covers: S-OBJ-17
 func TestRevocation(t *testing.T) {
@@ -163,7 +173,9 @@ func TestRevocation(t *testing.T) {
 	a, b := issue("alice"), issue("bob")
 	require.NoError(t, verify(node2, a), "node2 caches the revocations")
 
-	require.NoError(t, node1.Revoke(ctx, a.Claims.SessionID))
+	require.NoError(t, node1.Revoke(ctx, "other", a.Claims.SessionID))
+	require.NoError(t, verify(node1, a), "revoked in another bucket")
+	require.NoError(t, node1.Revoke(ctx, "lms", a.Claims.SessionID))
 	require.ErrorIs(t, verify(node1, a), domain.ErrAccessDenied)
 	clk.Advance(playback.DefaultRefresh)
 	require.ErrorIs(t, verify(node2, a), domain.ErrAccessDenied, "node2 after its refresh")
@@ -175,7 +187,37 @@ func TestRevocation(t *testing.T) {
 	clk.Advance(time.Second)
 	require.NoError(t, verify(node2, issue("bob")), "a token issued afterwards")
 
-	require.ErrorIs(t, node1.Revoke(ctx, "../x"), domain.ErrInvalidArgument)
+	clk.Advance(time.Millisecond)
+	before := issue("dave")
+	clk.Advance(time.Millisecond)
+	require.NoError(t, node1.RevokeSubject(ctx, "lms", "dave"))
+	clk.Advance(time.Millisecond)
+	after := issue("dave")
+	require.ErrorIs(t, verify(node1, before), domain.ErrAccessDenied)
+	require.NoError(t, verify(node1, after), "a token issued right after, in the same second")
+	clk.Advance(playback.DefaultRefresh)
+	require.NoError(t, verify(node2, after), "on the other node")
+
+	// A revocation stored before, in seconds: the tokens of that second
+	// are revoked, the later ones play.
+	sum := sha256.Sum256([]byte("lms\x00erin"))
+	seconds, err := json.Marshal(map[string]int64{"before": clk.Now().Unix(), "exp": clk.Now().Add(time.Hour).Unix()})
+	require.NoError(t, err)
+	require.NoError(t, docs.Put(ctx, "media/playback/subjects/"+hex.EncodeToString(sum[:16]), seconds))
+	same := issue("erin")
+	clk.Advance(playback.DefaultRefresh)
+	require.ErrorIs(t, verify(node2, same), domain.ErrAccessDenied, "issued in the second of a revocation stored before")
+	require.NoError(t, verify(node2, issue("erin")), "issued after a revocation stored before")
+
+	require.ErrorIs(t, node1.Revoke(ctx, "lms", "../x"), domain.ErrInvalidArgument)
+	require.ErrorIs(t, node1.Revoke(ctx, "", a.Claims.SessionID), domain.ErrInvalidArgument)
+
+	legacy := issue("carol")
+	stored, err := json.Marshal(map[string]int64{"exp": clk.Now().Add(time.Hour).Unix()})
+	require.NoError(t, err)
+	require.NoError(t, docs.Put(ctx, "media/playback/revoked/"+legacy.Claims.SessionID, stored))
+	clk.Advance(playback.DefaultRefresh)
+	require.ErrorIs(t, verify(node2, legacy), domain.ErrAccessDenied, "a revocation stored before")
 }
 
 // TestSessions: a new stream of a viewer beyond MaxSessions replaces the
@@ -213,6 +255,71 @@ func TestSessions(t *testing.T) {
 	unlimited := newProtection(t, func(p *domain.MediaProtection) { p.MaxSessions = -1 })
 	for range 3 {
 		require.NoError(t, node1.AuthorizeKey(ctx, claims("lms", "carol"), unlimited, 0, time.Minute))
+	}
+}
+
+// barrierStore holds the first reads of the streams of the viewers until
+// n of them are pending: the streams starting together read the same
+// document.
+type barrierStore struct {
+	sysstore.Store
+	mu      sync.Mutex
+	pending int
+	release chan struct{}
+}
+
+func (b *barrierStore) Get(ctx context.Context, path string) ([]byte, error) {
+	if strings.HasPrefix(path, "media/playback/viewers/") {
+		b.mu.Lock()
+		b.pending--
+		if b.pending == 0 {
+			close(b.release)
+		}
+		wait := b.pending >= 0
+		b.mu.Unlock()
+		if wait {
+			select {
+			case <-b.release:
+			case <-time.After(5 * time.Second):
+			}
+		}
+	}
+	return b.Store.Get(ctx, path)
+}
+
+// TestSessionsConcurrent: streams of a viewer starting together on several
+// nodes are all counted: beyond MaxSessions the oldest is replaced, none
+// is lost.
+//
+// covers: S-OBJ-17
+func TestSessionsConcurrent(t *testing.T) {
+	ctx := context.Background()
+	clk := clock.NewFake(time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC))
+	const streams = 3
+	docs := &barrierStore{Store: newDocs(t), pending: streams, release: make(chan struct{})}
+	p := newProtection(t, func(p *domain.MediaProtection) { p.MaxSessions = streams - 1 })
+	locks := lock.NewLocal(lock.Deps{})
+	var wg sync.WaitGroup
+	for range streams {
+		svc, err := playback.New(playback.Deps{Protections: protections{*p}, Store: docs, Locks: locks, Clock: clk}, playback.WithKey(testKey))
+		require.NoError(t, err)
+		tok, err := svc.Issue(ctx, playback.IssueRequest{Bucket: "lms", Key: "courses/a.mp4", Subject: "alice"})
+		require.NoError(t, err)
+		wg.Go(func() { assert.NoError(t, svc.AuthorizeKey(ctx, &tok.Claims, p, 0, time.Minute)) })
+	}
+	wg.Wait()
+
+	stored, err := docs.List(ctx, "media/playback/viewers")
+	require.NoError(t, err)
+	require.Len(t, stored, 1)
+	for _, raw := range stored {
+		var doc struct {
+			Sessions []json.RawMessage `json:"sessions"`
+			Evicted  []json.RawMessage `json:"evicted"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &doc))
+		assert.Len(t, doc.Sessions, streams-1, "the live streams: %s", raw)
+		assert.Len(t, doc.Evicted, 1, "the stream replaced: %s", raw)
 	}
 }
 

@@ -157,8 +157,8 @@ paths:
         Checks the state against the `nexo_oidc` cookie (single use), exchanges the code with
         the PKCE verifier, verifies the ID token and its nonce, then sets the `nexo_session`
         cookie and redirects to the console (`/`). A failure redirects to `/login?error=` with
-        `sso_denied` (refused by the provider, or a user mapping to no policy),
-        `sso_unavailable` or `sso_failed`.
+        `sso_denied` (refused by the provider, a user mapping to no policy, or a user name
+        bound at its first login to another subject or issuer), `sso_unavailable` or `sso_failed`.
       security: []
       x-nexo-actions: []
       parameters:
@@ -858,7 +858,10 @@ paths:
       tags: [buckets]
       operationId: setBucketAccess
       summary: Apply an anonymous access preset to a prefix
-      description: private removes the rule of the prefix; the other statements of the bucket policy are kept.
+      description: |
+        private removes the rule of the prefix; the other statements of the bucket policy are kept.
+        A public result while the block public access is on in the reject mode answers 403
+        `public_access_blocked`.
       x-nexo-actions: ["s3:PutBucketPolicy"]
       requestBody:
         required: true
@@ -1168,6 +1171,7 @@ paths:
         A playback token streams one video without credentials: its playlists, segments and, for a protected
         video, its keys (at the pace of playback, to at most maxSessions simultaneous streams of the subject).
         The answer holds the master playlist with the token, for any HLS player, and the Nexo player page.
+        A token issued with versionId plays that version; without, only the current version.
       x-nexo-actions: ["nexo:IssuePlaybackToken"]
       requestBody:
         required: true
@@ -1218,7 +1222,7 @@ paths:
       tags: [buckets]
       operationId: revokePlaybackSession
       summary: Revoke a playback token
-      description: The token stops playing on every node within seconds.
+      description: The token of the bucket stops playing on every node within seconds (a token of another bucket is not revoked).
       x-nexo-actions: ["admin:RevokePlaybackTokens"]
       responses:
         "204": { description: Revoked. }
@@ -1555,7 +1559,12 @@ paths:
       tags: [objects]
       operationId: setObjectTags
       summary: Replace the tags of an object (version); an empty set removes them
+      description: |
+        The service authorizes s3:PutObjectTagging (s3:PutObjectVersionTagging for a
+        version) with the s3:RequestObjectTag/<key> and s3:RequestObjectTagKeys
+        condition values of the new tags, as the S3 API does.
       x-nexo-actions: ["s3:PutObjectTagging", "s3:PutObjectVersionTagging"]
+      x-nexo-authorized-by: service
       requestBody:
         required: true
         content:
@@ -2351,7 +2360,10 @@ paths:
       tags: [shares]
       operationId: createShare
       summary: Create a managed, revocable share link
-      description: Signed by a dedicated service account (docs/09 §9.1); the caller needs the shared action (s3:GetObject or s3:PutObject).
+      description: >-
+        Signed by a dedicated service account (docs/09 §9.1); the caller needs the shared action (s3:GetObject or
+        s3:PutObject). A federated session (OpenID Connect, LDAP) has no IAM user to own the service account and is
+        refused with 403 access_denied; it can sign raw presigned URLs (POST /presign).
       x-nexo-actions: ["s3:GetObject", "s3:PutObject"]
       x-nexo-authorized-by: service
       requestBody:
@@ -7209,7 +7221,7 @@ components:
           type: array
           description: Web origins allowed to embed the player and fetch the keys (empty allows any).
           items: { type: string }
-        shareLinks: { type: boolean, description: Stream share links play the protected videos (without watermark nor limits). }
+        shareLinks: { type: boolean, description: "Stream share links play the protected videos (without watermark nor limits), in the standard mode without the forensic watermark." }
         mode:
           type: string
           enum: [standard, advanced]

@@ -50,7 +50,7 @@ Per bucket, `PUT /api/v1/buckets/{bucket}/media/protection` (`admin:SetBucketMed
 | `paceFactor` | 2 | Keys are served at most this many times faster than the video plays (plus a burst) |
 | `watermark` | true | The Nexo player draws the viewer's watermark |
 | `allowedOrigins` | [] | Web origins allowed to embed the player and fetch the keys (empty: any) |
-| `shareLinks` | false | Stream share links (managed shares) play protected videos too (without watermark nor limits) |
+| `shareLinks` | false | Stream share links (managed shares) play protected videos too (without watermark nor limits; not with `forensic` nor in the `advanced` mode) |
 | `mode` | `standard` | `standard`: any HLS player (§5); `advanced`: the Nexo player only, keys exchanged per session (§10) |
 | `legacyDevices` | `refuse` | Advanced mode: `standard` lets the browsers without Media Source Extensions (Safari on older iPhones) play the standard way |
 | `forensic` | false | Forensic watermark: an invisible mark in the picture names the token of a leaked copy (§11) |
@@ -105,7 +105,7 @@ token and every segment key at once.
 
 1. the token is valid for that object, not expired nor revoked; or the request is a console session or signed
    (not presigned) request of an identity allowed `s3:GetObject` (owners previewing their videos); or a stream
-   share link when `shareLinks` is on;
+   share link when `shareLinks` is on, in the standard mode without `forensic`;
 2. the `Origin` (when present) is one of `allowedOrigins`;
 3. the token's session is one of the subject's `maxSessions` streams for the bucket: a new stream beyond the limit
    replaces the oldest one, which gets no key afterwards (a reload of the page plays at once; an account used by two
@@ -115,7 +115,9 @@ token and every segment key at once.
 
 The streams of the viewers and the revocations live in the system store (shared by the nodes, cached for 10 s); the
 pace is measured on each node. The checks are counted in `nexo_media_keys_total{result}`. The distributions refuse
-the protected videos (their original and their playlists).
+the protected videos (their original, their playlists and their segments). With `forensic` or in the `advanced` mode,
+the segment route too answers only a token, a ticket or a request signed in its headers: an anonymous reader or a share
+link would get segments carrying no mark, which the keys of a token decrypt.
 
 ## 8. Original download
 
@@ -153,7 +155,10 @@ network tab of the browser. The advanced mode moves them into a channel only the
    imports it into WebCrypto as non-extractable and decrypts the segments in its loader: the keys never appear in
    clear in the network tab nor in a JavaScript variable.
 6. The channel closes when the token expires, is revoked or is replaced by a newer stream of the viewer (`closed`
-   message, then close 1008), and when the node stops (1001): the player reconnects to another node.
+   message, then close 1008), and when the node stops (1001): the player reconnects to another node. Each node
+   keeps at most 4 channels of a token open at once and 32 of the tokens of a viewer of a bucket
+   (`MediaDeps.MaxTokenChannels`, `MaxViewerChannels`): a token cannot pile up channels, each a goroutine and its
+   timers until it expires; the handshake beyond answers `SlowDown`.
 
 `legacyDevices: standard` lets the browsers without MSE (the WebCrypto loader needs it) play the standard way;
 `refuse` (default) keeps them out.
@@ -174,9 +179,11 @@ The visible watermark can be cropped or blurred. The forensic watermark is invis
 2. Every playback token has a 64-bit **code**, `HMAC-SHA256(media key, "nexo/media/forensic-code-v1\0" ‖ session
    id)[:8]`. Segment *n* of its streams comes from variant B when bit *n mod 64* of the code is 1, from A otherwise
    (both encrypted with the keys of A). A copy of a few minutes carries the code.
-3. At issue, the token's **trace record** (subject, watermark, session, times) is stored in the bucket under
-   `.nexo-media/.forensic/`, sealed with AES-GCM by a key derived from the media protection key: no token is issued
-   without it. A marked video never streams before its marked renditions exist (503), and never from the original.
+3. At issue, the token's **trace record** (subject, watermark, session, times) is stored in the system store
+   (`media/forensic/<bucket>/<low 8 bits of the code>/<code>.<session>`), sealed with AES-GCM by a key derived from
+   the media protection key and bound to its path: no token is issued without it, and no client of the bucket can
+   delete it (S3, lifecycle, quota). The records of the earlier versions, kept in the bucket under
+   `.nexo-media/.forensic/`, are still read by the trace. A marked video never streams before its marked renditions exist (503), and never from the original.
 4. To trace a leaked copy, `nexo-media-worker trace` decodes it next to the two variants and gives, for every few
    pictures, a vote: `2·Σ(copy − mid)(A − B) / Σ(A − B)²`, about +1 for A and −1 for B (about ±0.75 after a
    re-encode to 240p at 250 kbit/s). `POST /api/v1/buckets/{bucket}/objects/playback-trace?key=…`

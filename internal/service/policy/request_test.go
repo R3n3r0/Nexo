@@ -1,11 +1,13 @@
 package policy_test
 
 import (
+	"context"
 	"net/http"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/r3n3r0/nexo/internal/domain"
 	"github.com/r3n3r0/nexo/internal/service/policy"
@@ -57,6 +59,17 @@ func TestRequestConditions(t *testing.T) {
 			want: map[string][]string{"s3:x-amz-tagging": {"a=1"}, "s3:RequestObjectTag/a": {"1"}, "s3:RequestObjectTagKeys": {"a"}},
 		},
 		{
+			name: "repeated headers give the first value",
+			in: policy.Request{
+				Headers:     http.Header{"X-Amz-Server-Side-Encryption": {"AES256", "aws:kms"}},
+				HTTPHeaders: http.Header{"X-Amz-Server-Side-Encryption": {"AES256", "aws:kms"}},
+			},
+			want: map[string][]string{
+				"s3:x-amz-server-side-encryption":          {"AES256"},
+				"nexo:Header/x-amz-server-side-encryption": {"AES256"},
+			},
+		},
+		{
 			name: "malformed tagging",
 			in:   policy.Request{Headers: map[string][]string{"x-amz-tagging": {"%zz"}}},
 			want: map[string][]string{"s3:x-amz-tagging": {"%zz"}},
@@ -87,4 +100,26 @@ func TestRequestConditionsCopiesHeaderValues(t *testing.T) {
 	got := policy.RequestConditions(policy.Request{Headers: h})
 	got["s3:x-amz-acl"][0] = "changed"
 	assert.Equal(t, "private", h.Get("X-Amz-Acl"), "the request headers are not aliased")
+}
+
+// TestRepeatedHeaderCondition checks that a repeated header cannot satisfy
+// a condition with a value the operation ignores: PutObject uses the first
+// x-amz-server-side-encryption (AES256), so the deny requiring aws:kms
+// applies.
+func TestRepeatedHeaderCondition(t *testing.T) {
+	svc, _ := newEngine(t)
+	bp := mustPolicy(t, doc(
+		`{"Effect":"Allow","Principal":"*","Action":"s3:PutObject","Resource":"arn:aws:s3:::b/*"}`,
+		`{"Sid":"KMSOnly","Effect":"Deny","Principal":"*","Action":"s3:PutObject","Resource":"arn:aws:s3:::b/*","Condition":{"StringNotEquals":{"s3:x-amz-server-side-encryption":"aws:kms"}}}`,
+	))
+	h := http.Header{}
+	h.Add("X-Amz-Server-Side-Encryption", "AES256")
+	h.Add("X-Amz-Server-Side-Encryption", "aws:kms")
+	d, err := svc.Evaluate(context.Background(), policy.Args{
+		Action: policy.ActionPutObject, Bucket: "b", Object: "k", BucketPolicy: bp,
+		Conditions: policy.RequestConditions(policy.Request{Headers: h, HTTPHeaders: h}),
+	})
+	require.NoError(t, err)
+	assert.False(t, d.Allowed, d.Reason)
+	assert.Equal(t, "KMSOnly", d.Sid)
 }

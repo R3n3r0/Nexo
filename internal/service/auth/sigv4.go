@@ -154,6 +154,9 @@ func (v *verifier) verifyHeader(ctx context.Context, r *http.Request, authz stri
 	if err != nil {
 		return nil, err
 	}
+	if err := checkSTSPayload(r, hdr.scope, payloadHash); err != nil {
+		return nil, err
+	}
 	key := v.keys.get(creds.SecretKey, hdr.scope)
 	amzDate := reqTime.UTC().Format(amzDateFormat)
 	if err := v.checkSignature(ctx, r, query, "", hdr.signedHeaders, payloadHash, key, hdr.scope, amzDate, hdr.signature); err != nil {
@@ -252,6 +255,9 @@ func (v *verifier) VerifyPresigned(ctx context.Context, r *http.Request) (*domai
 		if h == unsignedPayload {
 			payloadHash = h
 		}
+	}
+	if err := checkSTSPayload(r, scope, payloadHash); err != nil {
+		return nil, err
 	}
 	token := q.Get(querySecurityToken)
 	if token == "" {
@@ -452,6 +458,29 @@ func (v *verifier) payloadHash(r *http.Request) (hash string, hashed bool, err e
 	r.Body = &bufferedBody{Reader: bytes.NewReader(data), closer: r.Body}
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:]), true, nil
+}
+
+// checkSTSPayload refuses, for the STS API, a body the signature does not
+// cover: the form carries the parameters of the session (Policy,
+// DurationSeconds), so with UNSIGNED-PAYLOAD or aws-chunked whoever sees a
+// request could replay it within the skew window with other parameters
+// (without the Policy that restricts the session). UNSIGNED-PAYLOAD stays
+// valid without a body, where the signed query carries the parameters.
+func checkSTSPayload(r *http.Request, scope credentialScope, payloadHash string) error {
+	if scope.service != ServiceSTS {
+		return nil
+	}
+	switch payloadHash {
+	case streamingPayload, streamingPayloadTrailer, streamingUnsignedTrailer:
+	case unsignedPayload:
+		if r.Body == nil || r.Body == http.NoBody || r.ContentLength == 0 {
+			return nil
+		}
+	default:
+		return nil
+	}
+	return domain.NewS3Error(domain.ErrInvalidArgument, codeInvalidArgument,
+		"STS requests must sign their body: x-amz-content-sha256 must be the hex SHA-256 of the payload.")
 }
 
 func errMissingContentSHA256() error {

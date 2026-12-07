@@ -30,22 +30,31 @@ func TestPolicyManagerSave(t *testing.T) {
 	ctx := context.Background()
 	doc := &domain.Policy{Version: domain.PolicyVersion}
 	raw := json.RawMessage(`{"Version":"2012-10-17","Statement":[]}`)
+	// The creation is decided by the store (CreatePolicy), never checked
+	// then stored (regression: a concurrent creation was replaced).
 	t.Run("create refuses an existing name", func(t *testing.T) {
 		m, engine, _ := newPolicyManager(t)
 		engine.EXPECT().Parse(mock.Anything, []byte(raw)).Return(doc, nil)
-		engine.EXPECT().GetPolicy(mock.Anything, "p").Return(doc, nil)
+		engine.EXPECT().CreatePolicy(mock.Anything, "p", doc).Return(fmt.Errorf("policy: create p: %w", domain.ErrConflict))
 		_, err := m.Save(ctx, admin.SavePolicyInput{Name: "p", Document: raw, Create: true})
 		assert.ErrorIs(t, err, domain.ErrConflict)
 	})
 	t.Run("create stores a new name", func(t *testing.T) {
 		m, engine, _ := newPolicyManager(t)
 		engine.EXPECT().Parse(mock.Anything, []byte(raw)).Return(doc, nil)
-		engine.EXPECT().GetPolicy(mock.Anything, "p").Return(nil, fmt.Errorf("x: %w", domain.ErrPolicyNotFound))
-		engine.EXPECT().SetPolicy(mock.Anything, "p", doc).Return(nil)
+		engine.EXPECT().CreatePolicy(mock.Anything, "p", doc).Return(nil)
 		engine.EXPECT().ListPolicies(mock.Anything).Return([]policy.Named{{Name: "readonly", BuiltIn: true}, {Name: "p", Policy: doc}}, nil)
 		n, err := m.Save(ctx, admin.SavePolicyInput{Name: "p", Document: raw, Create: true})
 		require.NoError(t, err)
 		assert.Equal(t, "p", n.Name)
+	})
+	t.Run("update replaces", func(t *testing.T) {
+		m, engine, _ := newPolicyManager(t)
+		engine.EXPECT().Parse(mock.Anything, []byte(raw)).Return(doc, nil)
+		engine.EXPECT().SetPolicy(mock.Anything, "p", doc).Return(nil)
+		engine.EXPECT().ListPolicies(mock.Anything).Return([]policy.Named{{Name: "p", Policy: doc}}, nil)
+		_, err := m.Save(ctx, admin.SavePolicyInput{Name: "p", Document: raw})
+		require.NoError(t, err)
 	})
 	t.Run("a malformed document keeps its position", func(t *testing.T) {
 		m, engine, _ := newPolicyManager(t)

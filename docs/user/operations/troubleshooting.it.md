@@ -17,6 +17,7 @@ Con `--debug` ogni comando di `nexoctl` stampa su stderr le richieste e le rispo
 | Messaggio | Causa e rimedio |
 |-----------|-----------------|
 | `root user is required (NEXO_ROOT_USER, at least 3 characters)` / `root password is required (… at least 8 characters)` / `root password must be at least 8 characters (NEXO_ROOT_PASSWORD has 5)` | Credenziali root mancanti o troppo corte. Con systemd: `NEXO_ROOT_PASSWORD` in `/etc/default/nexo` (vuota dopo l'installazione del pacchetto) |
+| Avviso `NEXO_ROOT_PASSWORD starts or ends with whitespace, which NEXO_ROOT_PASSWORD_FILE would trim` (o un'altra variabile segreta) all'avvio | La variabile ha uno spazio, un tab o un newline iniziale o finale e viene usata così com'è; un `_FILE` viene ripulito, quindi lo stesso valore spostato in un file darebbe un altro segreto. Su un deployment che contiene già dati mantieni il valore esattamente com'è (la password root non può cambiare, non esiste ancora un re-key); su uno nuovo togli gli spazi |
 | `drive path must be absolute: "./data"` | Usa percorsi assoluti (`$PWD/data`, `/srv/nexo`) |
 | `either all or none of the arguments must contain ellipsis patterns` | Non mescolare argomenti con `{1...4}` e senza |
 | `… is not writable by this user (uid …)` | Proprietario o permessi del disco: `chown nexo:nexo` (systemd) o `chown 65532:65532` (Docker); con systemd anche `ReadWritePaths=` nel drop-in |
@@ -129,7 +130,7 @@ della banda.
 
 | Codice | Significato |
 |--------|-------------|
-| `XNexoQuotaExceeded` (507) | quota del bucket superata (`nexoctl quota info local/bucket`) |
+| `XNexoQuotaExceeded` (507) | quota del bucket superata (`nexoctl quota info local/bucket`); le parti degli upload multipart in corso contano finché l'upload non viene completato o annullato (`nexoctl rm --incomplete --recursive --force local/bucket/`) |
 | `XNexoStorageFull` (507) | dischi pieni: libera spazio o aggiungi un pool |
 | `XNexoParentIsObject` (400) | una chiave non può essere anche il prefisso di altre: esiste `a/b` e si scrive `a/b/c` |
 | `XNexoObjectExistsAsDirectory` (400) | il caso opposto: esiste `a/b/c` e si scrive `a/b` |

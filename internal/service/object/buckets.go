@@ -450,6 +450,9 @@ func (l *layer) usage(ctx context.Context, info *domain.BucketInfo) error {
 		}
 		return nil
 	})
+	if err == nil {
+		info.UploadSize, err = l.uploadSize(ctx, info.Name)
+	}
 	if err != nil {
 		return fmt.Errorf("%s: usage of %s: %w", l.name, info.Name, err)
 	}

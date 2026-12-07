@@ -167,6 +167,9 @@ const (
 	NamespaceGroups          Namespace = "groups"
 	NamespaceServiceAccounts Namespace = "serviceaccounts"
 	NamespaceSTS             Namespace = "sts"
+	// NamespaceFederated binds the federated user names to the identity
+	// at the provider that first used them (AssumeFederated).
+	NamespaceFederated Namespace = "federated"
 	// NamespaceShares holds the managed share links (package share).
 	NamespaceShares Namespace = "shares"
 	// NamespaceSessions holds the revoked console sessions until they
@@ -304,6 +307,12 @@ type FederatedInput struct {
 	// sub claim, the DN); Username its display name.
 	Subject  string
 	Username string
+	// Issuer is the issuer of the OpenID Connect token. When set, the
+	// user name is bound to (Issuer, Subject) at its first use and
+	// refused to any other subject afterwards: a provider letting users
+	// choose their preferred_username cannot hand another user's name
+	// (and its policies, shares and home directory) to someone else.
+	Issuer string
 	// Groups are the groups of the user at the provider: the Nexo groups
 	// of the same names give their policies.
 	Groups []string

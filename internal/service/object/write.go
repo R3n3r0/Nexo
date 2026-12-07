@@ -144,7 +144,15 @@ func (l *layer) writeObject(ctx context.Context, bucket, key string, body io.Rea
 	}
 	tmpDir := ""
 	var compIndex []byte
-	if storedSize >= 0 && storedSize <= l.opts.inlineLimit {
+	// A key with many versions gets no more inline ones: every write
+	// rewrites its xl.meta, inline data included. A new version id is
+	// only given when versioning is enabled (or by a replica); the null
+	// version replaces itself.
+	inline := storedSize >= 0 && storedSize <= l.opts.inlineLimit
+	if inline && (cfg.Versioning == domain.VersioningEnabled || in.versionID != "") {
+		inline = l.versionCount(ctx, bucket, key) < l.opts.inlineVersions
+	}
+	if inline {
 		buf, err := io.ReadAll(io.LimitReader(data, storedSize+1))
 		if err != nil {
 			return domain.ObjectInfo{}, fmt.Errorf("%s: read body: %w", l.name, mapBodyErr(err))
@@ -237,9 +245,29 @@ func (l *layer) writeObject(ctx context.Context, bucket, key string, body io.Rea
 		l.cleanupTmp(ctx, st, tmpDir)
 		return domain.ObjectInfo{}, fmt.Errorf("%w: object of %d bytes exceeds the bucket quota of %d bytes", domain.ErrQuotaExceeded, plainSize, cfg.QuotaBytes)
 	}
+	// The id a replica names may be taken: by the same version (a retry,
+	// a no-op), or by another one, which it must not replace.
+	if cur, taken, err := l.takenVersion(ctx, bucket, key, in.versionID); err != nil || taken {
+		l.cleanupTmp(ctx, st, tmpDir)
+		if err != nil {
+			return domain.ObjectInfo{}, fmt.Errorf("%s: write %s/%s: %w", l.name, bucket, key, err)
+		}
+		want := in.replicaETag
+		if want == "" {
+			want = hr.etag()
+		}
+		if !sameReplica(bucket, key, cur, false, in.modTime, plainSize, want) {
+			return domain.ObjectInfo{}, versionTaken(bucket, key, in.versionID)
+		}
+		return objectInfo(bucket, key, cur), nil
+	}
 	// The version and its time are decided at the commit, so that the
 	// latest version is always the last one committed.
 	fi.VersionID, fi.Versioned = l.versionFor(cfg, in.versionID)
+	if err := l.checkVersionCount(ctx, bucket, key, fi.VersionID); err != nil {
+		l.cleanupTmp(ctx, st, tmpDir)
+		return domain.ObjectInfo{}, err
+	}
 	fi.ModTime = in.modTime
 	if fi.ModTime.IsZero() {
 		fi.ModTime = l.commitTime(ctx, bucket, key)
@@ -247,7 +275,7 @@ func (l *layer) writeObject(ctx context.Context, bucket, key string, body io.Rea
 	fi.Parts = []storage.PartInfo{{Number: 1, ETag: etag, Size: fi.Size, ActualSize: plainSize, ModTime: fi.ModTime, Index: compIndex}}
 	setRetentionMeta(fi.Metadata, in.retention)
 	setLegalHoldMeta(fi.Metadata, in.legalHold)
-	applyDefaultRetention(fi.Metadata, cfg, fi.ModTime)
+	applyDefaultRetention(fi.Metadata, cfg, fi.ModTime, l.now())
 	setReplicationMeta(fi.Metadata, cfg, key, in.replica)
 	if in.replica {
 		keepReplicaETag(fi.Metadata, in.replicaETag)
@@ -330,6 +358,33 @@ func (l *layer) commitVersion(ctx context.Context, st store, bucket, key string,
 	}
 	l.dropElsewhere(ctx, st, bucket, key, fi.VersionID)
 	return nil
+}
+
+// versionCount returns the number of versions (delete markers included)
+// of bucket/key: 0 for a new key, or one that cannot be read (the write
+// reports the failure itself).
+func (l *layer) versionCount(ctx context.Context, bucket, key string) int {
+	st, err := l.place.forRead(ctx, bucket, key)
+	if err != nil {
+		return 0
+	}
+	cur, err := st.ReadVersion(ctx, bucket, key, "", false)
+	if err != nil {
+		return 0
+	}
+	return cur.NumVersions
+}
+
+// checkVersionCount refuses a new version (or delete marker) of
+// bucket/key once it has the maximum number of versions; versionID ""
+// (the null version) replaces itself and is always accepted. It runs
+// under the write lock of the key.
+func (l *layer) checkVersionCount(ctx context.Context, bucket, key, versionID string) error {
+	if versionID == "" || l.versionCount(ctx, bucket, key) < l.opts.maxVersions {
+		return nil
+	}
+	return domain.NewS3Error(domain.ErrInvalidArgument, "MaxVersionsExceeded",
+		fmt.Sprintf("You've exceeded the limit on the number of versions you can create on this object (%d).", l.opts.maxVersions)).WithResource(bucket + "/" + key)
 }
 
 // commitTime returns the modification time of a new version (or delete
@@ -584,3 +639,7 @@ func copySourceErr(err error) error {
 	}
 	return marker.Err
 }
+
+// CopySourceError maps the failure to read the source of a copy as the
+// copy reports it (a decorator that reads the source first).
+func CopySourceError(err error) error { return copySourceErr(err) }

@@ -27,7 +27,12 @@ Ogni versione mostra il suo stato nell'header `x-amz-replication-status` di `HEA
   può essere sospeso.
 - Credenziali per la destinazione con `s3:PutObject`, `s3:DeleteObject` e `s3:PutObjectTagging` sul bucket
   remoto. Se la destinazione è un server Nexo verifica anche `s3:ReplicateObject`, `s3:ReplicateDelete` e
-  `s3:ReplicateTags`: queste azioni permettono di impostare l'ID e la data della versione.
+  `s3:ReplicateTags`: queste azioni permettono di impostare l'ID e la data della versione. Un ID di versione
+  già presente sulla destinazione non viene mai sostituito: inviare di nuovo la stessa versione (stesso tipo,
+  data, dimensione ed ETag) è accettato e non cambia nulla, qualsiasi altra scrittura viene rifiutata con
+  `409 OperationAborted`, quindi una richiesta di replica non può sovrascrivere né cancellare una versione
+  protetta da Object Lock. Se il bucket di destinazione ha una retention predefinita, la replica la riceve
+  contata dal momento in cui arriva, non dalla sua data originale.
 - Sulla sorgente, `admin:SetBucketTarget` per registrare una destinazione e `s3:PutReplicationConfiguration`
   per le regole (`admin:GetBucketTarget` e `s3:GetReplicationConfiguration` per leggerle,
   `s3:ResetBucketReplicationState` per una risincronizzazione).

@@ -13,6 +13,11 @@ const (
 	codePolicyTooLarge  = "PolicyTooLarge"
 )
 
+// ErrPublicPolicyBlocked is a public bucket policy (IsPublic) refused
+// because the block public access in the reject mode is in effect on the
+// bucket: the BlockPublicPolicy of S3, an AccessDenied.
+var ErrPublicPolicyBlocked = fmt.Errorf("public bucket policies are blocked (block public access of the bucket or the cluster): %w", domain.ErrAccessDenied)
+
 // ValidationError locates why a policy document is invalid. It unwraps to
 // a *domain.S3Error (code MalformedPolicy or PolicyTooLarge) that wraps
 // domain.ErrMalformedPolicy or domain.ErrPolicyTooLarge, so errors.Is and

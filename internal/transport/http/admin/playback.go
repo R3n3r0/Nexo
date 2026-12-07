@@ -90,7 +90,7 @@ func (h *mediaRoutes) revokeSession(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	if err := svc.Revoke(r.Context(), session); err != nil {
+	if err := svc.Revoke(r.Context(), bucketName(r), session); err != nil {
 		h.fail(w, r, err)
 		return
 	}

@@ -73,7 +73,7 @@ export interface paths {
         };
         /**
          * Complete the OpenID Connect login of the console
-         * @description The redirect URI registered at the provider (`identity_openid` `redirect_uri`, else the public console URL or the host reached, followed by `/api/v1/auth/openid/callback`). Checks the state against the `nexo_oidc` cookie (single use), exchanges the code with the PKCE verifier, verifies the ID token and its nonce, then sets the `nexo_session` cookie and redirects to the console (`/`). A failure redirects to `/login?error=` with `sso_denied` (refused by the provider, or a user mapping to no policy), `sso_unavailable` or `sso_failed`.
+         * @description The redirect URI registered at the provider (`identity_openid` `redirect_uri`, else the public console URL or the host reached, followed by `/api/v1/auth/openid/callback`). Checks the state against the `nexo_oidc` cookie (single use), exchanges the code with the PKCE verifier, verifies the ID token and its nonce, then sets the `nexo_session` cookie and redirects to the console (`/`). A failure redirects to `/login?error=` with `sso_denied` (refused by the provider, a user mapping to no policy, or a user name bound at its first login to another subject or issuer), `sso_unavailable` or `sso_failed`.
          */
         get: operations["openIDCallback"];
         put?: never;
@@ -656,6 +656,8 @@ export interface paths {
         /**
          * Apply an anonymous access preset to a prefix
          * @description private removes the rule of the prefix; the other statements of the bucket policy are kept.
+         *     A public result while the block public access is on in the reject mode answers 403
+         *     `public_access_blocked`.
          */
         put: operations["setBucketAccess"];
         post?: never;
@@ -886,7 +888,7 @@ export interface paths {
         put?: never;
         /**
          * Issue a playback token of a video
-         * @description A playback token streams one video without credentials: its playlists, segments and, for a protected video, its keys (at the pace of playback, to at most maxSessions simultaneous streams of the subject). The answer holds the master playlist with the token, for any HLS player, and the Nexo player page.
+         * @description A playback token streams one video without credentials: its playlists, segments and, for a protected video, its keys (at the pace of playback, to at most maxSessions simultaneous streams of the subject). The answer holds the master playlist with the token, for any HLS player, and the Nexo player page. A token issued with versionId plays that version; without, only the current version.
          */
         post: operations["issuePlaybackToken"];
         delete?: never;
@@ -941,7 +943,7 @@ export interface paths {
         post?: never;
         /**
          * Revoke a playback token
-         * @description The token stops playing on every node within seconds.
+         * @description The token of the bucket stops playing on every node within seconds (a token of another bucket is not revoked).
          */
         delete: operations["revokePlaybackSession"];
         options?: never;
@@ -1245,7 +1247,12 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Replace the tags of an object (version); an empty set removes them */
+        /**
+         * Replace the tags of an object (version); an empty set removes them
+         * @description The service authorizes s3:PutObjectTagging (s3:PutObjectVersionTagging for a
+         *     version) with the s3:RequestObjectTag/<key> and s3:RequestObjectTagKeys
+         *     condition values of the new tags, as the S3 API does.
+         */
         put: operations["setObjectTags"];
         post?: never;
         delete?: never;
@@ -2079,7 +2086,7 @@ export interface paths {
         put?: never;
         /**
          * Create a managed, revocable share link
-         * @description Signed by a dedicated service account (docs/09 §9.1); the caller needs the shared action (s3:GetObject or s3:PutObject).
+         * @description Signed by a dedicated service account (docs/09 §9.1); the caller needs the shared action (s3:GetObject or s3:PutObject). A federated session (OpenID Connect, LDAP) has no IAM user to own the service account and is refused with 403 access_denied; it can sign raw presigned URLs (POST /presign).
          */
         post: operations["createShare"];
         /** Revoke every share link of an owner (the caller by default) */
@@ -5892,7 +5899,7 @@ export interface components {
             watermark: boolean;
             /** @description Web origins allowed to embed the player and fetch the keys (empty allows any). */
             allowedOrigins: string[];
-            /** @description Stream share links play the protected videos (without watermark nor limits). */
+            /** @description Stream share links play the protected videos (without watermark nor limits), in the standard mode without the forensic watermark. */
             shareLinks: boolean;
             /**
              * @description standard: any HLS player (HLS AES-128). advanced: only the Nexo player, with session keys negotiated with ECDH over a WebSocket and segments encrypted for each session.

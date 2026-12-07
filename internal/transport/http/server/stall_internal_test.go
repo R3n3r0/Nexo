@@ -5,6 +5,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -60,7 +61,16 @@ func (zeroReader) Read(p []byte) (int, error) {
 // (regression: every stream of a browser loading a gallery over a slow
 // link was reset). The net/http server is the one of the listener, served
 // with a small send buffer.
+//
+// Linux only: a steady client needs the segments of a real network
+// (realMSS) and the small socket buffers the test asks for. On the macOS
+// loopback (16 KiB MSS, TCP_MAXSEG refused) the receive buffer grows to
+// hundreds of KiB regardless and the bytes reach the client in bursts
+// about a second apart, which no real network does.
 func TestServerKeepsSlowSharedHTTP2Streams(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("needs the segments and socket buffers of a real network, emulated on the Linux loopback only (realMSS)")
+	}
 	const (
 		timeout = time.Second
 		streams = 16

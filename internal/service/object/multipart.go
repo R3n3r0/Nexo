@@ -815,6 +815,29 @@ func (l *layer) CompleteMultipartUpload(ctx context.Context, in CompleteMultipar
 	if cfg.QuotaBytes > 0 && uint64(plainTotal) > cfg.QuotaBytes {
 		return domain.ObjectInfo{}, fmt.Errorf("%w: object of %d bytes exceeds the bucket quota of %d bytes", domain.ErrQuotaExceeded, plainTotal, cfg.QuotaBytes)
 	}
+	etag := hex.EncodeToString(etagSum.Sum(nil)) + "-" + strconv.Itoa(len(parts))
+	if m.Replica != nil {
+		// The id the replica names may be taken: by the same version (a
+		// retry, the upload goes), or by another one, which it must not
+		// replace.
+		cur, taken, err := l.takenVersion(ctx, in.Bucket, in.Key, m.Replica.VersionID)
+		if err != nil {
+			return domain.ObjectInfo{}, fmt.Errorf("%s: complete %s: %w", l.name, in.UploadID, err)
+		}
+		if taken {
+			want := m.Replica.ETag
+			if want == "" {
+				want = etag
+			}
+			if !sameReplica(in.Bucket, in.Key, cur, false, m.Replica.ModTime, plainTotal, want) {
+				return domain.ObjectInfo{}, versionTaken(in.Bucket, in.Key, m.Replica.VersionID)
+			}
+			if err := st.DeletePath(ctx, domain.SystemBucket, dir, true); err != nil && !isNotFound(err) {
+				l.deps.Logger.WarnContext(ctx, "object: cannot remove completed upload", "upload", in.UploadID, "err", err)
+			}
+			return objectInfo(in.Bucket, in.Key, cur), nil
+		}
+	}
 
 	// From the journal on, the completion runs to its end (commit, or
 	// parts moved back into the upload) even when the client goes away: a
@@ -827,6 +850,9 @@ func (l *layer) CompleteMultipartUpload(ctx context.Context, in CompleteMultipar
 		forcedID, modTime = m.Replica.VersionID, m.Replica.ModTime
 	}
 	versionID, versioned := l.versionFor(cfg, forcedID)
+	if err := l.checkVersionCount(ctx, in.Bucket, in.Key, versionID); err != nil {
+		return domain.ObjectInfo{}, err
+	}
 	if modTime.IsZero() {
 		modTime = l.commitTime(ctx, in.Bucket, in.Key)
 	}
@@ -834,7 +860,7 @@ func (l *layer) CompleteMultipartUpload(ctx context.Context, in CompleteMultipar
 	for k, v := range m.Metadata {
 		meta[k] = v
 	}
-	meta[metaETag] = hex.EncodeToString(etagSum.Sum(nil)) + "-" + strconv.Itoa(len(parts))
+	meta[metaETag] = etag
 	meta[metaUploadID] = in.UploadID
 	if encrypted || compressed {
 		setActualSize(meta, plainTotal)
@@ -855,7 +881,7 @@ func (l *layer) CompleteMultipartUpload(ctx context.Context, in CompleteMultipar
 		Erasure:   m.layout(st),
 		Versioned: versioned,
 	}
-	applyDefaultRetention(fi.Metadata, cfg, fi.ModTime)
+	applyDefaultRetention(fi.Metadata, cfg, fi.ModTime, l.now())
 	setReplicationMeta(fi.Metadata, cfg, in.Key, m.Replica != nil)
 	if m.Replica != nil {
 		keepReplicaETag(fi.Metadata, m.Replica.ETag)
@@ -1054,6 +1080,30 @@ func (l *layer) uploadsOf(ctx context.Context, bucket string) ([]uploadMeta, err
 		}
 	}
 	return all, nil
+}
+
+// uploadSize returns the logical size of the parts of the in-progress
+// uploads of a bucket across all stores: they hold space until the upload
+// is completed or aborted, and count against the quota (DataUsage). The
+// part descriptions are read as stored: no key is needed.
+func (l *layer) uploadSize(ctx context.Context, bucket string) (uint64, error) {
+	var size uint64
+	for _, st := range l.sets {
+		infos, err := st.StatGlob(ctx, uploadsDir(bucket)+"/*/"+uploadFile)
+		if err != nil {
+			return 0, fmt.Errorf("%s: list uploads: %w", l.name, err)
+		}
+		for _, info := range infos {
+			parts, err := l.listParts(ctx, st, path.Dir(info.Name))
+			if err != nil {
+				return 0, err
+			}
+			for _, p := range parts {
+				size += uint64(max(p.plainSize(), 0)) // #nosec G115 -- a non-negative size
+			}
+		}
+	}
+	return size, nil
 }
 
 // uploadBefore orders uploads by key, initiation time and id.

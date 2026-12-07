@@ -166,6 +166,15 @@ func (s notifyingPolicyStore) Set(ctx context.Context, p policy.Named) error {
 	return nil
 }
 
+// Create implements policy.PolicyStore.
+func (s notifyingPolicyStore) Create(ctx context.Context, p policy.Named) error {
+	if err := s.SharedStore.Create(ctx, p); err != nil {
+		return err
+	}
+	s.c.send(ctx, EventPolicy, p.Name)
+	return nil
+}
+
 // Delete implements policy.PolicyStore.
 func (s notifyingPolicyStore) Delete(ctx context.Context, name string) error {
 	if err := s.SharedStore.Delete(ctx, name); err != nil {

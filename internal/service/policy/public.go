@@ -221,7 +221,7 @@ func (s *service) DetectPreset(ctx context.Context, p *domain.Policy, bucket, pr
 		return PresetPrivate
 	}
 	allowed := func(action Action, object string, conds map[string][]string) bool {
-		d, err := s.evaluate(ctx, Args{Identity: domain.Anonymous(), Action: action, Bucket: bucket, Object: object, Conditions: conds, BucketPolicy: p}, false)
+		d, err := s.evaluate(ctx, Args{Identity: domain.Anonymous(), Action: action, Bucket: bucket, Object: object, Conditions: conds, BucketPolicy: p, ignoreBlock: true}, false)
 		return err == nil && d.Allowed
 	}
 	probe := prefix + probeObject

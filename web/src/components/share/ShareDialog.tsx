@@ -25,6 +25,8 @@ import { useMemo, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 
+import { isFederatedSession } from '@/auth/federated';
+import { useSession } from '@/auth/SessionProvider';
 import { ErrorAlert } from '@/components/iam/common';
 import {
   checkExpiryDate,
@@ -178,19 +180,24 @@ function ShareForm({ target, onClose }: { target: ResolvedTarget; onClose: () =>
   const { shares } = useServices();
   const queryClient = useQueryClient();
   const { isPrefix, key, versionId } = target;
+  // A federated session cannot own a managed link (the server refuses it):
+  // it shares objects with raw presigned links only.
+  const federated = isFederatedSession(useSession().session);
 
   const [permission, setPermission] = useState<SharePermission>('download');
   const [expiry, setExpiry] = useState<ExpiryChoice>('1d');
   const [customDate, setCustomDate] = useState<Date | null>(null);
   const [disposition, setDisposition] = useState<Disposition>('default');
   const [contentType, setContentType] = useState('');
-  const [raw, setRaw] = useState(false);
+  const [rawChoice, setRaw] = useState(false);
+  const raw = rawChoice || federated;
   // A video is shared as a stream unless the user asks for the file.
-  const [stream, setStream] = useState(target.streamable);
+  const [streamChoice, setStream] = useState(target.streamable);
+  const stream = streamChoice && !federated;
   // An image covered by an image rule may be shared through its variants.
   const imageCovered = useImageRuleCovers(target);
   const [imageChoice, setImage] = useState(false);
-  const image = imageCovered && imageChoice;
+  const image = imageCovered && imageChoice && !federated;
   // Both are served by the media routes, as they are.
   const media = stream || image;
   const [result, setResult] = useState<ShareResult | null>(null);
@@ -264,7 +271,7 @@ function ShareForm({ target, onClose }: { target: ResolvedTarget; onClose: () =>
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (expiryProblem !== undefined) return;
+    if (expiryProblem !== undefined || (federated && isPrefix)) return;
     mutation.mutate();
   };
 
@@ -295,6 +302,11 @@ function ShareForm({ target, onClose }: { target: ResolvedTarget; onClose: () =>
     <form onSubmit={submit} noValidate aria-label={t('shareDialog.formLabel')}>
       <Stack gap="md">
         {mutation.isError ? <ErrorAlert error={mutation.error} /> : null}
+        {federated ? (
+          <Alert color="blue" variant="light" role="status">
+            {isPrefix ? t('shareDialog.federated.prefix') : t('shareDialog.federated.hint')}
+          </Alert>
+        ) : null}
         {versionId !== undefined ? (
           <Text size="sm" c="dimmed">
             {t('shareDialog.version', { version: versionId })}
@@ -358,7 +370,7 @@ function ShareForm({ target, onClose }: { target: ResolvedTarget; onClose: () =>
           />
         ) : null}
 
-        {target.streamable ? (
+        {target.streamable && !federated ? (
           <Switch
             label={t('shareDialog.stream.label')}
             description={t('shareDialog.stream.hint')}
@@ -373,7 +385,7 @@ function ShareForm({ target, onClose }: { target: ResolvedTarget; onClose: () =>
             }}
           />
         ) : null}
-        {imageCovered ? (
+        {imageCovered && !federated ? (
           <Switch
             label={t('shareDialog.image.label')}
             description={t('shareDialog.image.hint')}
@@ -420,7 +432,7 @@ function ShareForm({ target, onClose }: { target: ResolvedTarget; onClose: () =>
           label={t('shareDialog.raw.label')}
           description={t('shareDialog.raw.hint')}
           checked={raw}
-          disabled={isPrefix || media}
+          disabled={isPrefix || media || federated}
           onChange={(event) => {
             setRaw(event.currentTarget.checked);
           }}
@@ -439,7 +451,7 @@ function ShareForm({ target, onClose }: { target: ResolvedTarget; onClose: () =>
             type="submit"
             leftSection={<IconLink size={16} />}
             loading={mutation.isPending}
-            disabled={expiryProblem !== undefined}
+            disabled={expiryProblem !== undefined || (federated && isPrefix)}
           >
             {t('shareDialog.create')}
           </Button>

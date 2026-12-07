@@ -182,8 +182,8 @@ func (s *service) Providers(ctx context.Context) (Providers, error) {
 	return out, nil
 }
 
-// throttle locks out an LDAP name after repeated failures: 5 failures
-// within a minute block it for a minute.
+// throttle locks out a client on an LDAP name after repeated failures: 5
+// failures within a minute block the pair for a minute.
 type throttle struct {
 	clk  clock.Clock
 	mu   sync.Mutex

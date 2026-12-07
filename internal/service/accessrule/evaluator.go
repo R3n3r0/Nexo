@@ -160,6 +160,49 @@ func (e *evaluator) drop(name string) {
 	}
 }
 
+// publicAccessBlock is the policy.PublicAccessBlock of the bucket
+// policies: the block public access the evaluator applies to the access
+// rules, read the same way (the bucket metadata cache, then the cluster
+// configuration).
+type publicAccessBlock struct {
+	source ConfigSource
+	config config.Service
+	opts   options
+}
+
+// NewPublicAccessBlock returns the block public access of the buckets for
+// the policy engine and the bucket service (policy.PublicAccessBlock).
+// deps.Source is required, deps.Config optional (only the defaults of
+// the options without it); the other dependencies are unused.
+func NewPublicAccessBlock(deps EvaluatorDeps, opts ...Option) (policy.PublicAccessBlock, error) {
+	if deps.Source == nil {
+		return nil, fmt.Errorf("%w: accessrule: the block public access requires the configuration source", domain.ErrInvalidArgument)
+	}
+	return &publicAccessBlock{source: deps.Source, config: deps.Config, opts: newOptions(opts)}, nil
+}
+
+// PublicAccessBlock implements policy.PublicAccessBlock. A bucket that
+// does not exist has only the cluster-level setting.
+func (p *publicAccessBlock) PublicAccessBlock(ctx context.Context, name string) (blocked, reject bool, err error) {
+	on, mode, err := clusterBlockPublic(ctx, p.config, p.opts)
+	if err != nil {
+		return true, true, fmt.Errorf("accessrule: cluster block public access: %w", err)
+	}
+	reject = mode == BlockModeReject
+	if on || name == "" {
+		return on, reject, nil
+	}
+	cfg, err := p.source.AccessConfig(ctx, name)
+	switch {
+	case err == nil:
+	case errors.Is(err, domain.ErrInvalidBucketName), errors.Is(err, domain.ErrBucketNotFound):
+		return false, reject, nil
+	default:
+		return true, true, fmt.Errorf("accessrule: access configuration of %s: %w", name, err)
+	}
+	return cfg.BlockPublicAccess, reject, nil
+}
+
 // clusterBlockPublic reads the cluster-level block public access from the
 // dynamic configuration, with the defaults of the options for the keys
 // it does not set.

@@ -39,3 +39,15 @@ func TestJWKKeys(t *testing.T) {
 	_, err = jwk{Kty: "oct"}.publicKey()
 	require.Error(t, err)
 }
+
+func TestUsernameAttribute(t *testing.T) {
+	for filter, want := range map[string]string{
+		"(uid=%s)": "uid",
+		"(&(objectClass=user)(sAMAccountName=%s))": "sAMAccountName",
+		"(|(uid=%s)(UID=%s))":                      "uid",
+		"(|(uid=%s)(mail=%s))":                     "",
+		"(cn=fixed)":                               "",
+	} {
+		assert.Equal(t, want, usernameAttribute(filter), filter)
+	}
+}

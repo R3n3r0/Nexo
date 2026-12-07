@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -52,6 +53,49 @@ const (
 	// sessionVersion is the version of the protocol.
 	sessionVersion = 1
 )
+
+// Defaults of the session channels a node holds open at once
+// (MediaDeps.MaxTokenChannels, MaxViewerChannels): a player opens one per
+// stream, and a few more while it reconnects.
+const (
+	DefaultTokenChannels  = 4
+	DefaultViewerChannels = 32
+)
+
+// sessionChannels counts the session channels open on the node, by token
+// and by viewer.
+type sessionChannels struct {
+	perToken, perViewer int
+	mu                  sync.Mutex
+	// open are the channels by "t/"+session id and "v/"+bucket and
+	// subject.
+	open map[string]int
+}
+
+// acquire counts a channel of claims: domain.ErrTooManyRequests beyond a
+// bound; release uncounts it.
+func (c *sessionChannels) acquire(claims *playback.Claims) (release func(), err error) {
+	token, viewer := "t/"+claims.SessionID, "v/"+claims.Bucket+"\x00"+claims.Subject
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	switch {
+	case c.open[token] >= c.perToken:
+		return nil, fmt.Errorf("%w: %d session channels of this playback token are open", domain.ErrTooManyRequests, c.perToken)
+	case c.open[viewer] >= c.perViewer:
+		return nil, fmt.Errorf("%w: %d session channels of this viewer are open", domain.ErrTooManyRequests, c.perViewer)
+	}
+	c.open[token]++
+	c.open[viewer]++
+	return func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		for _, k := range []string{token, viewer} {
+			if c.open[k]--; c.open[k] <= 0 {
+				delete(c.open, k)
+			}
+		}
+	}, nil
+}
 
 // sessionHello opens a session.
 type sessionHello struct {
@@ -226,6 +270,12 @@ func (h *mediaRoutes) session(w http.ResponseWriter, r *http.Request) {
 		h.deps.Enc.WriteS3Error(w, r, fmt.Errorf("%w: a WebSocket handshake is expected (or POST the hello)", domain.ErrInvalidArgument))
 		return
 	}
+	release, err := h.channels.acquire(claims)
+	if err != nil {
+		h.deps.Enc.WriteS3Error(w, r, err)
+		return
+	}
+	defer release()
 	// The origin was checked against the protection: the token is the
 	// capability, any origin may hold one when the protection lists none.
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})

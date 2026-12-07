@@ -159,7 +159,7 @@ func newPresentation(info domain.ObjectInfo, moov *mp4.MoovBox, size int, target
 	p = &presentation{info: info, timescale: moov.Mvhd.Timescale, weight: size}
 	var video, audio *track
 	for _, trak := range moov.Traks {
-		if trak.Mdia == nil || trak.Mdia.Hdlr == nil || trak.Mdia.Mdhd == nil || trak.Mdia.Minf == nil || trak.Mdia.Minf.Stbl == nil {
+		if trak.Tkhd == nil || trak.Mdia == nil || trak.Mdia.Hdlr == nil || trak.Mdia.Mdhd == nil || trak.Mdia.Minf == nil || trak.Mdia.Minf.Stbl == nil {
 			continue
 		}
 		stbl := trak.Mdia.Minf.Stbl
@@ -471,7 +471,12 @@ func (t *track) ranges(first, last uint32) ([]byteRange, error) {
 }
 
 // init builds the initialization segment.
-func (p *presentation) initSegment() ([]byte, error) {
+func (p *presentation) initSegment() (out []byte, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			out, err = nil, fmt.Errorf("%w: malformed track boxes: %v", ErrUnsupported, r)
+		}
+	}()
 	init := mp4.CreateEmptyInit()
 	init.Moov.Mvhd.Timescale = p.timescale
 	for _, t := range p.tracks {

@@ -47,6 +47,10 @@ func TestLoginLDAP(t *testing.T) {
 	assert.Equal(t, "carol", sess.Username)
 	assert.Equal(t, "ldap:carol", sess.Identity.Parent)
 	assert.Equal(t, []string{"readonly"}, sess.Identity.PolicyNames)
+	// Another casing is the same principal.
+	other, err := svc.LoginLDAP(ctx, session.LDAPLoginInput{Username: "Carol", Password: "carol-pw", Client: "192.0.2.1"})
+	require.NoError(t, err)
+	assert.Equal(t, "ldap:carol", other.Identity.Parent)
 	assert.Equal(t, clk.Now().Add(2*time.Hour).Unix(), sess.ExpiresAt.Unix())
 
 	got, err := svc.Validate(ctx, sess.Token)
@@ -65,8 +69,9 @@ func TestLoginLDAP(t *testing.T) {
 	// A user mapping to no policy, wrong passwords: refused.
 	_, err = svc.LoginLDAP(ctx, session.LDAPLoginInput{Username: "dave", Password: "dave-pw"})
 	require.ErrorIs(t, err, domain.ErrAccessDenied)
-	for range 5 {
-		_, err = svc.LoginLDAP(ctx, session.LDAPLoginInput{Username: "carol", Password: "bad", Client: "192.0.2.9"})
+	// The casings of a name share one counter.
+	for _, name := range []string{"carol", "Carol", "CAROL", "cArol", "caroL"} {
+		_, err = svc.LoginLDAP(ctx, session.LDAPLoginInput{Username: name, Password: "bad", Client: "192.0.2.9"})
 		require.Error(t, err)
 	}
 	_, err = svc.LoginLDAP(ctx, session.LDAPLoginInput{Username: "carol", Password: "carol-pw", Client: "192.0.2.9"})

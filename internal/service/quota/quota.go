@@ -59,14 +59,19 @@ type write struct {
 
 // bucketState is the state of a bucket with a quota.
 type bucketState struct {
-	// walk is the usage measured by the last walk, at walkAt.
-	walk   uint64
-	walkAt time.Time
+	// walk is the usage measured by the last walk, at walkAt, and
+	// walkUploads the parts of the uploads in progress it found.
+	walk        uint64
+	walkUploads uint64
+	walkAt      time.Time
 	// dirty reports a delete on this node since the walk: the next
 	// refusal refreshes the base whatever its age.
 	dirty bool
 	// recent are the writes committed since the oldest base in use.
 	recent []write
+	// parts are the parts this node stored since the walk: only a walk
+	// counts the uploads in progress (the scanner does not).
+	parts []write
 	// reserved counts the bytes of the writes in progress.
 	reserved uint64
 	// refreshing serializes the walks of the bucket.
@@ -105,6 +110,9 @@ func New(deps Deps, opts ...Option) (Service, error) {
 	}
 	return &service{Service: deps.Objects, deps: deps, opts: o, buckets: map[string]*bucketState{}}, nil
 }
+
+// used returns the bytes the bucket holds, the writes in progress apart.
+func (u Usage) used() uint64 { return u.Base + u.Uploads + u.Recent }
 
 // errExceeded is the refusal of a write.
 func errExceeded(bucket string, usage, size, quota uint64) error {
@@ -161,6 +169,18 @@ func (s *service) estimate(bucket string, st *bucketState, scanSize uint64, scan
 	case scanOK:
 		u.Base, u.BaseTime, u.Source = scanSize, scanAt, SourceScanner
 	}
+	// The uploads in progress are those of the last walk (whatever the
+	// base: the scanner does not count them) and the parts stored since.
+	u.Uploads = st.walkUploads
+	keptParts := st.parts[:0]
+	for _, w := range st.parts {
+		if !w.at.Before(st.walkAt) {
+			keptParts = append(keptParts, w)
+			u.Uploads += w.size
+		}
+	}
+	clear(st.parts[len(keptParts):])
+	st.parts = keptParts
 	if u.Source == "" {
 		return u
 	}
@@ -223,14 +243,14 @@ func (s *service) refresh(ctx context.Context, bucket string, st *bucketState, s
 	if err != nil {
 		return fmt.Errorf("quota: usage of %s: %w", bucket, err)
 	}
-	var size uint64
+	var size, uploads uint64
 	for _, info := range infos {
 		if info.Name == bucket {
-			size = info.Size
+			size, uploads = info.Size, info.UploadSize
 		}
 	}
 	s.mu.Lock()
-	st.walk, st.walkAt, st.dirty = size, started, false
+	st.walk, st.walkUploads, st.walkAt, st.dirty = size, uploads, started, false
 	s.mu.Unlock()
 	return nil
 }
@@ -248,7 +268,10 @@ type reservation struct {
 	// replaces reports a write admitted because it replaces a version
 	// (replacedSize): its commit frees space the estimate does not see.
 	replaces bool
-	once     sync.Once
+	// part reports the write of a part: its bytes count with the uploads
+	// in progress until the upload is completed or aborted.
+	part bool
+	once sync.Once
 }
 
 // done releases the reservation and, when the write committed, records
@@ -264,7 +287,12 @@ func (r *reservation) done(committed uint64, ok bool) {
 		defer r.s.mu.Unlock()
 		r.st.reserved -= min(r.st.reserved, r.size)
 		if ok && committed > 0 {
-			r.st.recent = append(r.st.recent, write{at: r.s.deps.Clock.Now(), size: committed})
+			w := write{at: r.s.deps.Clock.Now(), size: committed}
+			if r.part {
+				r.st.parts = append(r.st.parts, w)
+			} else {
+				r.st.recent = append(r.st.recent, w)
+			}
 		}
 		if ok && r.replaces {
 			r.st.dirty = true
@@ -312,7 +340,7 @@ func (s *service) reserve(ctx context.Context, bucket, key string, size uint64) 
 	start := s.deps.Clock.Now()
 	threshold := uint64(float64(quota) * s.opts.refreshRatio)
 	u, err := s.current(ctx, bucket, st, func(u Usage) bool {
-		total := u.Base + u.Recent + u.Reserved + size
+		total := u.used() + u.Reserved + size
 		switch {
 		case total > quota:
 			// A refusal is confirmed by a walk not older than the request:
@@ -328,7 +356,7 @@ func (s *service) reserve(ctx context.Context, bucket, key string, size uint64) 
 		return nil, err
 	}
 	s.mu.Lock()
-	total := u.Base + u.Recent + st.reserved
+	total := u.used() + st.reserved
 	if total+size <= quota && total+size >= total {
 		st.reserved += size
 		s.mu.Unlock()
@@ -339,7 +367,7 @@ func (s *service) reserve(ctx context.Context, bucket, key string, size uint64) 
 	replaced := s.replacedSize(ctx, bucket, key)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	total = u.Base + u.Recent + st.reserved
+	total = u.used() + st.reserved
 	if replaced == 0 || total+size > quota+replaced || total+size < total {
 		return nil, errExceeded(bucket, total, size, quota)
 	}
@@ -361,7 +389,7 @@ func (s *service) allowance(ctx context.Context, bucket, key string) (uint64, bo
 	if err != nil {
 		return 0, false, err
 	}
-	used := u.Base + u.Recent + u.Reserved
+	used := u.used() + u.Reserved
 	limit := quota + s.replacedSize(ctx, bucket, key)
 	if used >= limit {
 		return 0, true, nil
@@ -447,30 +475,38 @@ func max0(n int64) int64 {
 	return n
 }
 
-// sourceSize returns the size of the source of a copy (and of its range),
-// or ok false when the source cannot be described: the layer then
-// reports the failure itself.
-func (s *service) sourceSize(ctx context.Context, bucket, key, versionID string, ckey domain.SSECustomerKey, rng *domain.Range) (uint64, bool) {
+// sourceSize returns the size of the source of a copy (and of its range)
+// into a bucket with a quota. A source that cannot be described fails the
+// copy, as the layer reports it: a copy never runs without a reservation.
+func (s *service) sourceSize(ctx context.Context, bucket, key, versionID string, ckey domain.SSECustomerKey, rng *domain.Range) (uint64, error) {
 	info, err := s.GetObjectInfo(ctx, bucket, key, object.GetObjectOptions{VersionID: versionID, SSECustomerKey: ckey})
 	if err != nil {
-		return 0, false
+		return 0, object.CopySourceError(err)
 	}
 	size := info.Size
 	if rng != nil {
 		_, length, err := rng.Resolve(info.Size)
 		if err != nil {
-			return 0, false
+			return 0, domain.NewS3Error(domain.ErrInvalidRange, "InvalidRange",
+				fmt.Sprintf("The x-amz-copy-source-range value is not within the %d bytes of the source.", info.Size))
 		}
 		size = length
 	}
-	return uint64(max0(size)), true // #nosec G115 -- max0 returns a non-negative size
+	return uint64(max0(size)), nil // #nosec G115 -- max0 returns a non-negative size
 }
 
 // CopyObject implements object.Service.
 func (s *service) CopyObject(ctx context.Context, in object.CopyObjectInput) (domain.ObjectInfo, error) {
-	size, ok := s.sourceSize(ctx, in.SrcBucket, in.SrcKey, in.SrcVersionID, in.SrcSSECustomerKey, nil)
-	if !ok {
+	quota, err := s.quotaOf(ctx, in.DstBucket)
+	if err != nil {
+		return domain.ObjectInfo{}, err
+	}
+	if quota == 0 {
 		return s.Service.CopyObject(ctx, in)
+	}
+	size, err := s.sourceSize(ctx, in.SrcBucket, in.SrcKey, in.SrcVersionID, in.SrcSSECustomerKey, nil)
+	if err != nil {
+		return domain.ObjectInfo{}, err
 	}
 	res, err := s.reserve(ctx, in.DstBucket, in.DstKey, size)
 	if err != nil {
@@ -481,90 +517,89 @@ func (s *service) CopyObject(ctx context.Context, in object.CopyObjectInput) (do
 	return info, err
 }
 
+// forPart marks the reservation of a part (nil: no quota).
+func (r *reservation) forPart() *reservation {
+	if r != nil {
+		r.part = true
+	}
+	return r
+}
+
 // PutObjectPart implements object.Service: a part that cannot fit in the
-// quota is refused (the parts are counted when the upload completes).
+// quota is refused; a stored part counts until its upload is completed or
+// aborted.
 func (s *service) PutObjectPart(ctx context.Context, in object.PutObjectPartInput) (domain.Part, error) {
 	if in.Size < 0 {
 		max, limited, err := s.allowance(ctx, in.Bucket, "")
 		if err != nil {
 			return domain.Part{}, err
 		}
-		if limited {
-			in.Reader = newLimitedReader(in.Reader, max, in.Bucket)
+		if !limited {
+			return s.Service.PutObjectPart(ctx, in)
 		}
-		return s.Service.PutObjectPart(ctx, in)
+		// Nothing is reserved: the allowance bounds the stream.
+		in.Reader = newLimitedReader(in.Reader, max, in.Bucket)
+		res := (&reservation{s: s, st: s.state(in.Bucket)}).forPart()
+		p, err := s.Service.PutObjectPart(ctx, in)
+		res.done(uint64(max0(p.Size)), err == nil) // #nosec G115 -- max0 returns a non-negative size
+		return p, err
 	}
 	res, err := s.reserve(ctx, in.Bucket, "", uint64(in.Size))
 	if err != nil {
 		return domain.Part{}, err
 	}
 	p, err := s.Service.PutObjectPart(ctx, in)
-	res.done(0, false)
+	res.forPart().done(uint64(max0(p.Size)), err == nil) // #nosec G115 -- max0 returns a non-negative size
 	return p, err
 }
 
 // CopyObjectPart implements object.Service.
 func (s *service) CopyObjectPart(ctx context.Context, in object.CopyObjectPartInput) (domain.Part, error) {
-	size, ok := s.sourceSize(ctx, in.SrcBucket, in.SrcKey, in.SrcVersionID, in.SrcSSECustomerKey, in.SrcRange)
-	if !ok {
+	quota, err := s.quotaOf(ctx, in.DstBucket)
+	if err != nil {
+		return domain.Part{}, err
+	}
+	if quota == 0 {
 		return s.Service.CopyObjectPart(ctx, in)
+	}
+	size, err := s.sourceSize(ctx, in.SrcBucket, in.SrcKey, in.SrcVersionID, in.SrcSSECustomerKey, in.SrcRange)
+	if err != nil {
+		return domain.Part{}, err
 	}
 	res, err := s.reserve(ctx, in.DstBucket, "", size)
 	if err != nil {
 		return domain.Part{}, err
 	}
 	p, err := s.Service.CopyObjectPart(ctx, in)
-	res.done(0, false)
+	res.forPart().done(uint64(max0(p.Size)), err == nil) // #nosec G115 -- max0 returns a non-negative size
 	return p, err
 }
 
-// uploadSize returns the size of the parts a completion selects.
-func (s *service) uploadSize(ctx context.Context, in object.CompleteMultipartInput) (uint64, error) {
-	selected := make(map[int]bool, len(in.Parts))
-	for _, p := range in.Parts {
-		selected[p.Number] = true
-	}
-	var size uint64
-	marker := 0
-	for {
-		res, err := s.ListObjectParts(ctx, domain.ListPartsInput{Bucket: in.Bucket, Key: in.Key, UploadID: in.UploadID, PartNumberMarker: marker})
-		if err != nil {
-			return 0, err
-		}
-		for _, p := range res.Parts {
-			if selected[p.Number] {
-				size += uint64(max0(p.Size)) // #nosec G115 -- max0 returns a non-negative size
-			}
-		}
-		if !res.IsTruncated || res.NextPartNumberMarker <= marker {
-			return size, nil
-		}
-		marker = res.NextPartNumberMarker
-	}
-}
-
-// CompleteMultipartUpload implements object.Service: the completed object
-// must fit in the quota.
+// CompleteMultipartUpload implements object.Service. The parts already
+// count against the quota and become the object: the completion adds no
+// byte, and is refused only when the bucket is over its quota (lowered
+// since the parts were stored). The parts it leaves out are removed.
 func (s *service) CompleteMultipartUpload(ctx context.Context, in object.CompleteMultipartInput) (domain.ObjectInfo, error) {
-	quota, err := s.quotaOf(ctx, in.Bucket)
-	if err != nil {
-		return domain.ObjectInfo{}, err
-	}
-	if quota == 0 {
-		return s.Service.CompleteMultipartUpload(ctx, in)
-	}
-	size, err := s.uploadSize(ctx, in)
-	if err != nil {
-		// The layer reports the missing upload or bucket itself.
-		return s.Service.CompleteMultipartUpload(ctx, in)
-	}
-	res, err := s.reserve(ctx, in.Bucket, in.Key, size)
+	res, err := s.reserve(ctx, in.Bucket, in.Key, 0)
 	if err != nil {
 		return domain.ObjectInfo{}, err
 	}
 	info, err := s.Service.CompleteMultipartUpload(ctx, in)
-	res.done(uint64(max0(info.Size)), err == nil) // #nosec G115 -- max0 returns a non-negative size
+	res.done(0, err == nil)
+	if err == nil {
+		s.markDirty(in.Bucket)
+	}
 	return info, err
+}
+
+// AbortMultipartUpload implements object.Service: the parts of the upload
+// are removed.
+func (s *service) AbortMultipartUpload(ctx context.Context, bucket, key, uploadID string) error {
+	err := s.Service.AbortMultipartUpload(ctx, bucket, key, uploadID)
+	if err == nil {
+		s.markDirty(bucket)
+	}
+	return err
 }
 
 // markDirty records a delete in a bucket with a quota: the next refusal

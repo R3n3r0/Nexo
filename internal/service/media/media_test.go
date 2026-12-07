@@ -254,6 +254,26 @@ func TestUnsupported(t *testing.T) {
 	}
 }
 
+// TestNoTrackHeader: a video track without its tkhd box is not played:
+// no panic, no empty init segment.
+func TestNoTrackHeader(t *testing.T) {
+	s, objects := newStore(t, "h264_only.mp4")
+	data := append([]byte(nil), s.objects["h264_only.mp4"]...)
+	i := bytes.Index(data, []byte("tkhd"))
+	require.Positive(t, i)
+	copy(data[i:], "free")
+	s.put("no_tkhd.mp4", data)
+	svc := newService(t, objects)
+	src := media.Source{Bucket: "videos", Key: "no_tkhd.mp4"}
+	for range 2 {
+		init, err := svc.Init(context.Background(), src)
+		require.ErrorIs(t, err, media.ErrUnsupported)
+		assert.Empty(t, init)
+	}
+	_, err := svc.Describe(context.Background(), src)
+	assert.ErrorIs(t, err, media.ErrUnsupported)
+}
+
 func TestNotMP4(t *testing.T) {
 	s, objects := newStore(t)
 	s.put("notes.txt", []byte("hello, this is not a video at all"))

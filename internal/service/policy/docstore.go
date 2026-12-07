@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -176,6 +177,42 @@ func (s *docsStore) Set(ctx context.Context, p Named) error {
 	if err := s.docs.Put(ctx, docsNamedDir+"/"+policyFileName(p.Name), data); err != nil {
 		s.Invalidate(ctx)
 		return fmt.Errorf("%s: %w", docsAttachTitle, err)
+	}
+	return c.Set(ctx, p)
+}
+
+// Create implements PolicyStore. The cache refuses the names this node
+// knows; the document store decides for the others (Create of
+// sysstore.Store): another node may have created the policy since this
+// one loaded its cache. Two nodes creating the very same document agree
+// on it.
+func (s *docsStore) Create(ctx context.Context, p Named) error {
+	if !validPolicyName(p.Name) || p.Policy == nil {
+		return fmt.Errorf("%w: policy store: invalid policy %q", domain.ErrInvalidArgument, p.Name)
+	}
+	p.BuiltIn = false
+	data, err := json.MarshalIndent(p, "", "  ")
+	if err != nil {
+		return fmt.Errorf("%s: %w", docsAttachTitle, err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, err := s.current(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err := c.Get(ctx, p.Name); err == nil {
+		return fmt.Errorf("%w: policy %q already exists", domain.ErrConflict, p.Name)
+	}
+	stored, err := s.docs.Create(ctx, docsNamedDir+"/"+policyFileName(p.Name), data)
+	if err != nil {
+		s.Invalidate(ctx)
+		return fmt.Errorf("%s: %w", docsAttachTitle, err)
+	}
+	if !bytes.Equal(stored, data) {
+		// Created elsewhere: the cache missed it.
+		s.Invalidate(ctx)
+		return fmt.Errorf("%w: policy %q already exists", domain.ErrConflict, p.Name)
 	}
 	return c.Set(ctx, p)
 }

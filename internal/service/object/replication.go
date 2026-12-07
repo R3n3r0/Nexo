@@ -2,8 +2,10 @@ package object
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/r3n3r0/nexo/internal/domain"
 	"github.com/r3n3r0/nexo/internal/service/crypto"
@@ -81,4 +83,56 @@ func (l *layer) SetReplicationStatus(ctx context.Context, bucket, key, versionID
 		meta[metaReplicationStatus] = string(domain.OverallReplicationStatus(states))
 		return nil
 	}, "")
+}
+
+// takenVersion returns the version versionID of bucket/key when it exists
+// already: a write of the replication of another site names the id of
+// the version it writes ("" and the null version are never taken). It
+// runs under the write lock of the key.
+func (l *layer) takenVersion(ctx context.Context, bucket, key, versionID string) (storage.FileInfo, bool, error) {
+	if versionID == "" || versionID == nullVersion {
+		return storage.FileInfo{}, false, nil
+	}
+	st, err := l.storeFor(ctx, bucket, key, versionID)
+	if err != nil {
+		return storage.FileInfo{}, false, err
+	}
+	cur, err := st.ReadVersion(ctx, bucket, key, versionID, false)
+	switch {
+	case err == nil:
+		return cur, true, nil
+	case isNotFound(err) || errors.Is(err, domain.ErrNoSuchVersion):
+		return storage.FileInfo{}, false, nil
+	default:
+		return storage.FileInfo{}, false, err
+	}
+}
+
+// sameReplica reports whether cur, the version already holding the id a
+// write of the replication names, is the version that write carries: a
+// retry whose first attempt was committed (its response lost). It is of
+// the same kind (delete marker or not), has the same time and, for a
+// version, the same size and, when stored unencrypted, the same ETag
+// (that of an encrypted version is opaque). Such a write is a no-op; any
+// other is refused (versionTaken): a version id never passes to another
+// version, so a replica request can neither replace a version (dropping
+// its Object Lock protection) nor turn it into a delete marker.
+func sameReplica(bucket, key string, cur storage.FileInfo, marker bool, modTime time.Time, size int64, etag string) bool {
+	if cur.Deleted != marker || !cur.ModTime.Equal(modTime) {
+		return false
+	}
+	if marker {
+		return true
+	}
+	if objectInfo(bucket, key, cur).Size != size {
+		return false
+	}
+	return crypto.InfoOf(cur.Metadata).Type != domain.SSENone || etag == "" || strings.EqualFold(cur.Metadata[metaETag], etag)
+}
+
+// versionTaken refuses a write of the replication naming the id of a
+// different version.
+func versionTaken(bucket, key, versionID string) error {
+	return domain.NewS3Error(domain.ErrConflict, "OperationAborted",
+		fmt.Sprintf("Version %s of %s/%s already exists and is not the replicated one.", versionID, bucket, key))
 }

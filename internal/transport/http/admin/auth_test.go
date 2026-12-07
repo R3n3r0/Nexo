@@ -543,12 +543,6 @@ func TestGuardInputs(t *testing.T) {
 			assert.Equal(t, []policy.Action{policy.ActionGetObjectVersion}, in.Actions)
 			assert.Equal(t, map[string][]string{"s3:versionid": {"v1"}}, in.Conditions)
 		}},
-		{"tags of a version", http.MethodPut, "/buckets/photos/objects/tags?key=a.txt&versionId=v1", func(f *fixture) {
-			f.browser.EXPECT().SetTags(mock.Anything, mock.Anything).Return(map[string]string{}, nil)
-		}, func(t *testing.T, in adminsvc.AuthorizeInput) {
-			assert.Equal(t, []policy.Action{policy.ActionPutObjectVersionTagging}, in.Actions)
-			assert.Equal(t, map[string][]string{"s3:versionid": {"v1"}}, in.Conditions)
-		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -136,9 +136,9 @@ func (_c *Service_Exchange_Call) RunAndReturn(run func(context.Context, idp.Exch
 	return _c
 }
 
-// LDAP provides a mock function with given fields: ctx, username, password
-func (_m *Service) LDAP(ctx context.Context, username string, password string) (idp.Identity, error) {
-	ret := _m.Called(ctx, username, password)
+// LDAP provides a mock function with given fields: ctx, in
+func (_m *Service) LDAP(ctx context.Context, in idp.LDAPInput) (idp.Identity, error) {
+	ret := _m.Called(ctx, in)
 
 	if len(ret) == 0 {
 		panic("no return value specified for LDAP")
@@ -146,17 +146,17 @@ func (_m *Service) LDAP(ctx context.Context, username string, password string) (
 
 	var r0 idp.Identity
 	var r1 error
-	if rf, ok := ret.Get(0).(func(context.Context, string, string) (idp.Identity, error)); ok {
-		return rf(ctx, username, password)
+	if rf, ok := ret.Get(0).(func(context.Context, idp.LDAPInput) (idp.Identity, error)); ok {
+		return rf(ctx, in)
 	}
-	if rf, ok := ret.Get(0).(func(context.Context, string, string) idp.Identity); ok {
-		r0 = rf(ctx, username, password)
+	if rf, ok := ret.Get(0).(func(context.Context, idp.LDAPInput) idp.Identity); ok {
+		r0 = rf(ctx, in)
 	} else {
 		r0 = ret.Get(0).(idp.Identity)
 	}
 
-	if rf, ok := ret.Get(1).(func(context.Context, string, string) error); ok {
-		r1 = rf(ctx, username, password)
+	if rf, ok := ret.Get(1).(func(context.Context, idp.LDAPInput) error); ok {
+		r1 = rf(ctx, in)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -171,15 +171,14 @@ type Service_LDAP_Call struct {
 
 // LDAP is a helper method to define mock.On call
 //   - ctx context.Context
-//   - username string
-//   - password string
-func (_e *Service_Expecter) LDAP(ctx interface{}, username interface{}, password interface{}) *Service_LDAP_Call {
-	return &Service_LDAP_Call{Call: _e.mock.On("LDAP", ctx, username, password)}
+//   - in idp.LDAPInput
+func (_e *Service_Expecter) LDAP(ctx interface{}, in interface{}) *Service_LDAP_Call {
+	return &Service_LDAP_Call{Call: _e.mock.On("LDAP", ctx, in)}
 }
 
-func (_c *Service_LDAP_Call) Run(run func(ctx context.Context, username string, password string)) *Service_LDAP_Call {
+func (_c *Service_LDAP_Call) Run(run func(ctx context.Context, in idp.LDAPInput)) *Service_LDAP_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		run(args[0].(context.Context), args[1].(string), args[2].(string))
+		run(args[0].(context.Context), args[1].(idp.LDAPInput))
 	})
 	return _c
 }
@@ -189,7 +188,7 @@ func (_c *Service_LDAP_Call) Return(_a0 idp.Identity, _a1 error) *Service_LDAP_C
 	return _c
 }
 
-func (_c *Service_LDAP_Call) RunAndReturn(run func(context.Context, string, string) (idp.Identity, error)) *Service_LDAP_Call {
+func (_c *Service_LDAP_Call) RunAndReturn(run func(context.Context, idp.LDAPInput) (idp.Identity, error)) *Service_LDAP_Call {
 	_c.Call.Return(run)
 	return _c
 }

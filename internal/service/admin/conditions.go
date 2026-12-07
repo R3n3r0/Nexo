@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -50,6 +51,34 @@ func ObjectConditions(in ObjectRequest) map[string][]string {
 		}
 	}
 	return policy.RequestConditions(r)
+}
+
+// RequestTagConditions returns the s3:RequestObjectTag/<key> and
+// s3:RequestObjectTagKeys condition values of a tag set sent in a request
+// body, as the S3 API computes them for PutObjectTagging; the
+// x-amz-tagging header gives them for the uploads (ObjectConditions).
+func RequestTagConditions(tags map[string]string) map[string][]string {
+	conds := make(map[string][]string, len(tags)+1)
+	keys := make([]string, 0, len(tags))
+	for k, v := range tags {
+		conds[policy.KeyRequestObjectTagPrefix+k] = []string{v}
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	conds[policy.KeyRequestObjectTagKeys] = keys
+	return conds
+}
+
+// withConditions returns base overlaid with extra (extra wins).
+func withConditions(base, extra map[string][]string) map[string][]string {
+	out := make(map[string][]string, len(base)+len(extra))
+	for k, v := range base {
+		out[k] = v
+	}
+	for k, v := range extra {
+		out[k] = v
+	}
+	return out
 }
 
 // ListingConditions returns the condition values of a listing of a bucket

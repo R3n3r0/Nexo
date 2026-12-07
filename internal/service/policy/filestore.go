@@ -177,6 +177,32 @@ func (s *fileStore) Set(ctx context.Context, p Named) error {
 	return s.cache.Set(ctx, p)
 }
 
+// Create implements PolicyStore. The cache holds every policy of the
+// directory, which only this store writes: checking it under the lock
+// makes the creation atomic.
+func (s *fileStore) Create(ctx context.Context, p Named) error {
+	if !validPolicyName(p.Name) || p.Policy == nil {
+		return fmt.Errorf("%w: policy store: invalid policy %q", domain.ErrInvalidArgument, p.Name)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	p.BuiltIn = false
+	data, err := json.MarshalIndent(p, "", "  ")
+	if err != nil {
+		return fmt.Errorf("policy file store: %w", err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := s.cache.Get(ctx, p.Name); err == nil {
+		return fmt.Errorf("%w: policy %q already exists", domain.ErrConflict, p.Name)
+	}
+	if err := writeFileAtomic(filepath.Join(s.dir, filePoliciesDir, policyFileName(p.Name)), data); err != nil {
+		return err
+	}
+	return s.cache.Set(ctx, p)
+}
+
 // Delete implements PolicyStore.
 func (s *fileStore) Delete(ctx context.Context, name string) error {
 	if err := ctx.Err(); err != nil {

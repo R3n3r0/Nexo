@@ -243,17 +243,17 @@ func (_c *Service_OpenSession_Call) RunAndReturn(run func(context.Context, *play
 	return _c
 }
 
-// Revoke provides a mock function with given fields: ctx, sessionID
-func (_m *Service) Revoke(ctx context.Context, sessionID string) error {
-	ret := _m.Called(ctx, sessionID)
+// Revoke provides a mock function with given fields: ctx, bucket, sessionID
+func (_m *Service) Revoke(ctx context.Context, bucket string, sessionID string) error {
+	ret := _m.Called(ctx, bucket, sessionID)
 
 	if len(ret) == 0 {
 		panic("no return value specified for Revoke")
 	}
 
 	var r0 error
-	if rf, ok := ret.Get(0).(func(context.Context, string) error); ok {
-		r0 = rf(ctx, sessionID)
+	if rf, ok := ret.Get(0).(func(context.Context, string, string) error); ok {
+		r0 = rf(ctx, bucket, sessionID)
 	} else {
 		r0 = ret.Error(0)
 	}
@@ -268,14 +268,15 @@ type Service_Revoke_Call struct {
 
 // Revoke is a helper method to define mock.On call
 //   - ctx context.Context
+//   - bucket string
 //   - sessionID string
-func (_e *Service_Expecter) Revoke(ctx interface{}, sessionID interface{}) *Service_Revoke_Call {
-	return &Service_Revoke_Call{Call: _e.mock.On("Revoke", ctx, sessionID)}
+func (_e *Service_Expecter) Revoke(ctx interface{}, bucket interface{}, sessionID interface{}) *Service_Revoke_Call {
+	return &Service_Revoke_Call{Call: _e.mock.On("Revoke", ctx, bucket, sessionID)}
 }
 
-func (_c *Service_Revoke_Call) Run(run func(ctx context.Context, sessionID string)) *Service_Revoke_Call {
+func (_c *Service_Revoke_Call) Run(run func(ctx context.Context, bucket string, sessionID string)) *Service_Revoke_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		run(args[0].(context.Context), args[1].(string))
+		run(args[0].(context.Context), args[1].(string), args[2].(string))
 	})
 	return _c
 }
@@ -285,7 +286,7 @@ func (_c *Service_Revoke_Call) Return(_a0 error) *Service_Revoke_Call {
 	return _c
 }
 
-func (_c *Service_Revoke_Call) RunAndReturn(run func(context.Context, string) error) *Service_Revoke_Call {
+func (_c *Service_Revoke_Call) RunAndReturn(run func(context.Context, string, string) error) *Service_Revoke_Call {
 	_c.Call.Return(run)
 	return _c
 }

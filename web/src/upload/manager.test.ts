@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ApiError, type UploadPartInput } from '@/services';
 import { createMockServices } from '@/services/mock';
 
-import { createUploadManager, type UploadManager } from './manager';
+import { canRetry, createUploadManager, type UploadManager } from './manager';
 import { FileTooLargeError, partRanges, planParts } from './plan';
 
 const KiB = 1024;
@@ -251,6 +251,67 @@ describe('createUploadManager (TD-U-06)', () => {
     await until(manager, () => manager.getSnapshot().items[0]?.status === 'failed');
     expect(part.mock.calls.filter((c) => c[0].partNumber === 1)).toHaveLength(1);
     expect(manager.getSnapshot().items[0]?.errorCode).toBe('access_denied');
+  });
+
+  it('retry() starts a new upload when the server lost the previous one', async () => {
+    const services = smallPartServices();
+    const original = services.uploads.uploadPart.bind(services.uploads);
+    let gone = true;
+    const part = vi.spyOn(services.uploads, 'uploadPart').mockImplementation((input, options) => {
+      if (input.partNumber === 2 && gone) {
+        return Promise.reject(
+          new ApiError({ title: 'Not Found', status: 404, code: 'upload_not_found' }),
+        );
+      }
+      return original(input, options);
+    });
+    const create = vi.spyOn(services.uploads, 'create');
+    const manager = createUploadManager({
+      uploads: services.uploads,
+      singleUploadThreshold: KiB,
+      concurrency: 1,
+      retryDelay: () => 0,
+    });
+
+    const [id = ''] = manager.enqueue('media', [{ key: 'expired.bin', file: blob(3 * KiB) }]);
+    await until(manager, () => manager.getSnapshot().items[0]?.status === 'failed');
+    expect(manager.getSnapshot().items[0]?.errorCode).toBe('upload_not_found');
+    expect(canRetry(manager.getSnapshot().items[0] ?? { status: 'failed' })).toBe(true);
+
+    const lost = part.mock.calls[0]?.[0].uploadId;
+    gone = false;
+    part.mockClear();
+    manager.retry(id);
+    await until(manager, () => manager.getSnapshot().items[0]?.status === 'completed');
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(part.mock.calls.map((c) => c[0].partNumber)).toEqual([1, 2, 3]);
+    const uploadIds = new Set(part.mock.calls.map((c) => c[0].uploadId));
+    expect(uploadIds.size).toBe(1);
+    expect(uploadIds.has(lost ?? '')).toBe(false);
+    expect(manager.getSnapshot().active).toBe(0);
+  });
+
+  it('a file beyond the part limits fails for good: no Retry, its upload aborted', async () => {
+    const services = createMockServices({
+      uploadLimits: { partSize: KiB, minPartSize: KiB, maxPartSize: KiB, maxParts: 2 },
+    });
+    const create = vi.spyOn(services.uploads, 'create');
+    const abort = vi.spyOn(services.uploads, 'abort');
+    const manager = createUploadManager({ uploads: services.uploads, singleUploadThreshold: KiB });
+
+    const [id = ''] = manager.enqueue('media', [{ key: 'huge.bin', file: blob(3 * KiB) }]);
+    await until(manager, () => manager.getSnapshot().items[0]?.status === 'failed');
+    const item = manager.getSnapshot().items[0];
+    expect(item?.errorCode).toBe('entity_too_large');
+    expect(canRetry(item ?? { status: 'failed' })).toBe(false);
+    await until(manager, () => abort.mock.calls.length === 1);
+
+    // Retry is ignored: the file does not sit "queued" forever.
+    manager.retry(id);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(manager.getSnapshot().items[0]?.status).toBe('failed');
+    expect(manager.getSnapshot().active).toBe(0);
+    expect(create).toHaveBeenCalledTimes(1);
   });
 
   it('pauses (aborting the requests in flight) and resumes', async () => {

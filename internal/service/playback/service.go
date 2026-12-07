@@ -23,7 +23,8 @@ type Service interface {
 	// missing subject.
 	Issue(ctx context.Context, req IssueRequest) (*Token, error)
 	// Verify checks a token for a video: signature, expiry, revocation,
-	// and the object it names (its version when the token names one).
+	// and the object it names: the version the token names, or the
+	// current one (versionID empty) for a token naming none.
 	// Every failure is domain.ErrAccessDenied.
 	Verify(ctx context.Context, token, bucket, key, versionID string) (*Claims, error)
 	// AuthorizeKey decides whether the stream of a token gets the key of
@@ -32,8 +33,9 @@ type Service interface {
 	// replaced it (MaxSessions), domain.ErrTooManyRequests when it asks for
 	// keys faster than PaceFactor times the playback.
 	AuthorizeKey(ctx context.Context, c *Claims, p *domain.MediaProtection, period int, periodLength time.Duration) error
-	// Revoke revokes the token of a session id until it expires.
-	Revoke(ctx context.Context, sessionID string) error
+	// Revoke revokes the token of a session id of the videos of a bucket
+	// until it expires (a token of another bucket is not revoked).
+	Revoke(ctx context.Context, bucket, sessionID string) error
 	// RevokeSubject revokes every token of the videos of a bucket issued
 	// to a viewer so far.
 	RevokeSubject(ctx context.Context, bucket, subject string) error
@@ -94,9 +96,13 @@ type Claims struct {
 	// SessionID identifies the token (its stream) for the revocations and
 	// the simultaneous streams.
 	SessionID string `json:"sid"`
-	// IssuedAt and ExpiresAt are Unix times, in seconds.
-	IssuedAt  int64 `json:"iat"`
-	ExpiresAt int64 `json:"exp"`
+	// IssuedAt and ExpiresAt are Unix times, in seconds; IssuedAtMicro is
+	// IssuedAt in microseconds (absent from the tokens issued before it
+	// existed), so that a token issued right after the revocation of its
+	// viewer plays.
+	IssuedAt      int64 `json:"iat"`
+	IssuedAtMicro int64 `json:"iatu,omitempty"`
+	ExpiresAt     int64 `json:"exp"`
 	// Mode is ModeSession for a video that plays only in a session of the
 	// player of Nexo (when the token was issued), empty otherwise.
 	Mode string `json:"m,omitempty"`

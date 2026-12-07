@@ -46,7 +46,7 @@ nexoctl media protection get local/lms
 | Ritmo | `--pace` | 2 | chiavi al massimo tante volte più veloci della riproduzione (dopo 3 periodi iniziali) |
 | Filigrana | `--watermark` | sì | il player di Nexo disegna lo spettatore |
 | Origini ammesse | `--origin` | tutte | origini web ammesse a chiedere le chiavi (`https://learn.example.com`) |
-| Link di condivisione | `--share-links` | no | i link di streaming (presigned) riproducono anche i video protetti |
+| Link di condivisione | `--share-links` | no | i link di streaming (presigned) riproducono anche i video protetti (non con la filigrana forense né in modalità avanzata) |
 | Riproduzione | `--mode` | `standard` | `standard`: qualsiasi player HLS; `advanced`: solo il player di Nexo |
 | Dispositivi datati | `--legacy-devices` | `refuse` | modalità avanzata: `standard` fa riprodurre in modo standard i browser senza Media Source Extensions (iPhone datati) |
 | Filigrana forense | `--forensic` | no | filigrana invisibile che indica il token di una copia diffusa (richiede il media worker) |
@@ -72,6 +72,8 @@ La risposta contiene `playlist` (per qualsiasi player HLS), `player` (la pagina 
 `expiresAt`. L'[SDK JavaScript](https://github.com/R3n3r0/Nexo/tree/main/sdk/js) la incapsula per Node.js
 (`createNexoClient().issuePlaybackToken()`); funziona qualsiasi linguaggio con un firmatario SigV4, e il pacchetto
 Go `nexoadmin` (`IssuePlaybackToken`).
+
+Un token emesso con `versionId` riproduce quella versione; senza, solo la versione corrente (mai una precedente).
 
 ## 3. Riproduci
 
@@ -108,7 +110,9 @@ emette gli stessi token e incorpora il player di Nexo (iframe, `<nexo-player>`, 
 4. Il player chiede le chiavi sul canale; arrivano avvolte con la chiave di sessione e vengono importate in WebCrypto
    come non estraibili: non compaiono mai in chiaro nella scheda di rete né in una variabile JavaScript.
 5. La revoca, un flusso più recente dello spettatore (max sessioni) e la scadenza del token chiudono subito il
-   canale; lo stesso fa l'arresto di un nodo (il player si ricollega a un altro).
+   canale; lo stesso fa l'arresto di un nodo (il player si ricollega a un altro). Un nodo tiene aperti al più 4
+   canali di un token alla volta, e 32 dei token di uno spettatore del bucket: gli altri ricevono `503 SlowDown`
+   finché uno non si chiude.
 
 **Dispositivi datati.** Il player di Nexo decifra in un loader Media Source Extensions: Chrome, Edge, Firefox,
 Safari su macOS e iPadOS, Safari su iPhone da iOS 17.1. Con `--legacy-devices standard` gli altri browser
@@ -134,9 +138,11 @@ nexoctl media reprocess local/lms/corsi/intro.mp4    # ogni video caricato prima
    spazio delle rendition.
 2. Ogni token di riproduzione ha un codice segreto di 64 bit; il segmento *n* dei suoi flussi viene dalla variante A
    o B secondo il bit *n mod 64*. Una copia di pochi minuti porta l'intero codice.
-3. All'emissione, Nexo registra il token (soggetto, filigrana, sessione, orari) nel bucket, cifrato, sotto
-   `.nexo-media/.forensic/`. Un video marcato non va mai in streaming prima che esistano le sue rendition marcate
-   (503 nel frattempo), e mai dall'originale.
+3. All'emissione, Nexo registra il token (soggetto, filigrana, sessione, orari) nei documenti di sistema, cifrato,
+   fuori dalla portata dei client del bucket (nessuna richiesta S3, regola di lifecycle o quota li tocca; i record
+   delle versioni precedenti, sotto `.nexo-media/.forensic/` del bucket, sono ancora letti dal tracciamento). Un video
+   marcato non va mai in streaming prima che esistano le sue rendition marcate (503 nel frattempo), e mai
+   dall'originale.
 
 **Risalire a una fuga.** Scarica la copia (convertila in MP4 con video H.264 se serve), poi:
 
@@ -165,8 +171,11 @@ API `POST /api/v1/buckets/{bucket}/objects/playback-trace`). Una clip che inizia
 - Revoche e flussi degli spettatori stanno nei documenti di sistema condivisi dai nodi; il ritmo è misurato su
   ciascun nodo.
 - I proprietari continuano a vedere i loro video protetti nella console.
-- Le distribuzioni rifiutano l'originale e le playlist dei video protetti: i video protetti si riproducono sulla
-  porta S3, con un token.
+- Le distribuzioni rifiutano l'originale, le playlist e i segmenti dei video protetti: i video protetti si
+  riproducono sulla porta S3, con un token.
+- Con la filigrana forense o in modalità avanzata segmenti e chiavi vanno solo a un token (o a una richiesta firmata
+  negli header, un proprietario in anteprima): non a un lettore anonimo né a un link di condivisione, il cui flusso
+  non porterebbe alcun segno.
 - `nexo_media_keys_total{result="ok|sessions|pace"}` conta le chiavi servite e rifiutate.
 - Il progetto, il protocollo delle sessioni e la filigrana forense sono descritti nella
   [proposta](https://github.com/R3n3r0/Nexo/blob/main/docs/proposals/video-protection.md) (§10, §11).

@@ -32,8 +32,10 @@ type env struct {
 	objects *objectmock.Service
 	clk     *clock.Fake
 	walks   int
-	// walkSize is the usage a walk of the bucket measures.
-	walkSize uint64
+	// walkSize is the usage a walk of the bucket measures, walkUploads
+	// the parts of the uploads in progress it finds.
+	walkSize    uint64
+	walkUploads uint64
 	// current are the sizes of the current versions of the keys of the
 	// bucket, which the decorator reads to credit an overwrite.
 	current map[string]int64
@@ -58,7 +60,7 @@ func newEnv(t *testing.T, quotaBytes uint64, usage *scanner.Usage) *env {
 		}).Maybe()
 	e.objects.EXPECT().DataUsage(mock.Anything, bucket).RunAndReturn(func(context.Context, string) ([]domain.BucketInfo, error) {
 		e.walks++
-		return []domain.BucketInfo{{Bucket: domain.Bucket{Name: bucket}, Size: e.walkSize}}, nil
+		return []domain.BucketInfo{{Bucket: domain.Bucket{Name: bucket}, Size: e.walkSize, UploadSize: e.walkUploads}}, nil
 	}).Maybe()
 	deps := quota.Deps{Objects: e.objects, Buckets: cfgs, Clock: e.clk, Logger: slog.New(slog.DiscardHandler)}
 	if usage != nil {
@@ -252,7 +254,10 @@ func TestCopyObject(t *testing.T) {
 	}{
 		{name: "fits", srcSize: 50, walkSize: 40},
 		{name: "beyond the quota", srcSize: 70, walkSize: 40, wantErr: true},
-		{name: "source unreadable: the layer reports it", srcErr: domain.ErrObjectNotFound},
+		// A source that cannot be described fails the copy, which never
+		// runs without a reservation.
+		{name: "source missing", srcErr: domain.ErrObjectNotFound},
+		{name: "source unreadable", srcErr: domain.ErrReadQuorum},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -262,8 +267,8 @@ func TestCopyObject(t *testing.T) {
 			e.objects.EXPECT().GetObjectInfo(mock.Anything, "src", "a", object.GetObjectOptions{VersionID: "v1", SSECustomerKey: ckey}).
 				Return(domain.ObjectInfo{Size: tt.srcSize}, tt.srcErr)
 			in := object.CopyObjectInput{SrcBucket: "src", SrcKey: "a", SrcVersionID: "v1", SrcSSECustomerKey: ckey, DstBucket: bucket, DstKey: "b"}
-			if !tt.wantErr {
-				e.objects.EXPECT().CopyObject(mock.Anything, in).Return(domain.ObjectInfo{Size: tt.srcSize}, tt.srcErr)
+			if !tt.wantErr && tt.srcErr == nil {
+				e.objects.EXPECT().CopyObject(mock.Anything, in).Return(domain.ObjectInfo{Size: tt.srcSize}, nil)
 			}
 			_, err := e.svc.CopyObject(context.Background(), in)
 			switch {
@@ -278,28 +283,102 @@ func TestCopyObject(t *testing.T) {
 	}
 }
 
+// TestCopyObjectPartFailsClosed (S-BKT-09): a part copied from a source
+// that cannot be described, or out of its range, is refused without
+// reaching the layer; into a bucket without quota the source is not read.
+//
+// covers: S-BKT-09
+func TestCopyObjectPartFailsClosed(t *testing.T) {
+	e := newEnv(t, 100, nil)
+	ctx := context.Background()
+	in := object.CopyObjectPartInput{SrcBucket: "src", SrcKey: "a", DstBucket: bucket, DstKey: "k", UploadID: "u", PartNumber: 1}
+	e.objects.EXPECT().GetObjectInfo(mock.Anything, "src", "a", mock.Anything).Return(domain.ObjectInfo{}, domain.ErrReadQuorum).Once()
+	_, err := e.svc.CopyObjectPart(ctx, in)
+	require.ErrorIs(t, err, domain.ErrReadQuorum)
+
+	e.objects.EXPECT().GetObjectInfo(mock.Anything, "src", "b", mock.Anything).Return(domain.ObjectInfo{Size: 10}, nil).Once()
+	ranged := in
+	ranged.SrcKey, ranged.SrcRange = "b", &domain.Range{Start: 20, End: 30}
+	_, err = e.svc.CopyObjectPart(ctx, ranged)
+	require.ErrorIs(t, err, domain.ErrInvalidRange)
+
+	free := newEnv(t, 0, nil)
+	free.objects.EXPECT().CopyObjectPart(mock.Anything, in).Return(domain.Part{Number: 1}, nil).Once()
+	_, err = free.svc.CopyObjectPart(ctx, in)
+	require.NoError(t, err)
+}
+
+// expectParts makes the object layer accept the parts.
+func (e *env) expectParts() {
+	e.objects.EXPECT().PutObjectPart(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, in object.PutObjectPartInput) (domain.Part, error) {
+		return domain.Part{Number: in.PartNumber, Size: in.Size}, nil
+	}).Maybe()
+}
+
+func (e *env) part(uploadID string, n int, size int64) error {
+	_, err := e.svc.PutObjectPart(context.Background(), object.PutObjectPartInput{Bucket: bucket, Key: "k", UploadID: uploadID, PartNumber: n, Size: size})
+	return err
+}
+
+// TestMultipart (S-BKT-09): the parts of an upload in progress count
+// against the quota from their upload to the completion (they become the
+// object: the completion adds nothing) or the abort of the upload, so that
+// uploads never completed cannot fill the drives; a walk counts the parts
+// stored by every node.
+//
 // covers: S-BKT-09
 func TestMultipart(t *testing.T) {
 	e := newEnv(t, 100, nil)
+	e.expectParts()
 	e.walkSize = 20
 	ctx := context.Background()
-	e.objects.EXPECT().PutObjectPart(mock.Anything, mock.Anything).Return(domain.Part{Number: 1}, nil).Once()
-	_, err := e.svc.PutObjectPart(ctx, object.PutObjectPartInput{Bucket: bucket, Key: "k", UploadID: "u", PartNumber: 1, Size: 50})
-	require.NoError(t, err)
-	_, err = e.svc.PutObjectPart(ctx, object.PutObjectPartInput{Bucket: bucket, Key: "k", UploadID: "u", PartNumber: 2, Size: 81})
-	assertQuotaErr(t, err)
+	require.NoError(t, e.part("u", 1, 50))
+	assertQuotaErr(t, e.part("u", 2, 81))
+	e.clk.Advance(time.Second)
+	e.walkUploads = 50
+	walks := e.walks
+	assertQuotaErr(t, e.part("u", 2, 40)) // 20 bytes and a part of 50 stored
+	assert.Equal(t, walks+1, e.walks, "the refusal is confirmed by a walk")
+	require.NoError(t, e.part("u", 2, 30))
+	assertQuotaErr(t, e.part("other", 1, 1)) // the bucket is full
 
-	// Two pages of parts; the completion selects parts 1 and 3 (70 bytes).
-	e.objects.EXPECT().ListObjectParts(mock.Anything, domain.ListPartsInput{Bucket: bucket, Key: "k", UploadID: "u"}).
-		Return(domain.ListPartsResult{Parts: []domain.Part{{Number: 1, Size: 50}, {Number: 2, Size: 30}}, IsTruncated: true, NextPartNumberMarker: 2}, nil)
-	e.objects.EXPECT().ListObjectParts(mock.Anything, domain.ListPartsInput{Bucket: bucket, Key: "k", UploadID: "u", PartNumberMarker: 2}).
-		Return(domain.ListPartsResult{Parts: []domain.Part{{Number: 3, Size: 20}}}, nil)
-	selected := []domain.CompletePart{{Number: 1}, {Number: 3}}
-	e.objects.EXPECT().CompleteMultipartUpload(mock.Anything, mock.Anything).Return(domain.ObjectInfo{Size: 70}, nil).Once()
-	_, err = e.svc.CompleteMultipartUpload(ctx, object.CompleteMultipartInput{Bucket: bucket, Key: "k", UploadID: "u", Parts: selected})
-	require.NoError(t, err)
-	_, err = e.svc.CompleteMultipartUpload(ctx, object.CompleteMultipartInput{Bucket: bucket, Key: "k", UploadID: "u", Parts: selected})
-	assertQuotaErr(t, err)
+	selected := []domain.CompletePart{{Number: 1}, {Number: 2}}
+	e.objects.EXPECT().CompleteMultipartUpload(mock.Anything, mock.Anything).Return(domain.ObjectInfo{Size: 80}, nil).Once()
+	_, err := e.svc.CompleteMultipartUpload(ctx, object.CompleteMultipartInput{Bucket: bucket, Key: "k", UploadID: "u", Parts: selected})
+	require.NoError(t, err, "the completion adds no byte")
+	e.clk.Advance(time.Second)
+	e.walkSize, e.walkUploads = 100, 0
+	assertQuotaErr(t, e.part("other", 1, 1)) // the object holds the space of its parts
+
+	// An abort frees the parts.
+	a := newEnv(t, 100, nil)
+	a.expectParts()
+	a.walkSize = 20
+	require.NoError(t, a.part("u", 1, 60))
+	assertQuotaErr(t, a.part("v", 1, 60))
+	a.clk.Advance(time.Second)
+	a.objects.EXPECT().AbortMultipartUpload(mock.Anything, bucket, "k", "u").Return(nil).Once()
+	require.NoError(t, a.svc.AbortMultipartUpload(ctx, bucket, "k", "u"))
+	require.NoError(t, a.part("v", 1, 60))
+}
+
+// TestMultipartScannerBase (S-BKT-09): the scanner does not count the
+// uploads in progress: the parts stored since the last walk count whatever
+// the age of the scanner base.
+//
+// covers: S-BKT-09
+func TestMultipartScannerBase(t *testing.T) {
+	usage := &scanner.Usage{LastUpdate: time.Date(2026, 10, 9, 12, 0, 0, 0, time.UTC), Buckets: map[string]scanner.BucketUsage{bucket: {Counts: scanner.Counts{Size: 10}}}}
+	e := newEnv(t, 100, usage)
+	e.expectParts()
+	require.NoError(t, e.part("u", 1, 50))
+	assert.Zero(t, e.walks)
+	// A later scanner cycle measures the bucket without the part.
+	e.clk.Advance(time.Hour)
+	usage.LastUpdate = e.clk.Now()
+	e.walkSize, e.walkUploads = 10, 50
+	assertQuotaErr(t, e.part("u", 2, 50))
+	require.NoError(t, e.part("u", 2, 40))
 }
 
 // TestOverwriteReplacesItsVersion (S-BKT-09): in a bucket without

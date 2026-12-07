@@ -70,7 +70,8 @@ func newSessionFixture(t *testing.T, mut func(*domain.MediaProtection)) *session
 		return &p, nil
 	}).Maybe()
 	routes, err := s3.NewMediaRoutes(s3.MediaDeps{Media: f.media, Policy: policymock.NewService(t), Signer: authmock.NewSigner(t),
-		Creds: authmock.NewCredentialLookup(t), Playback: pb, Stopping: f.stopping, SessionAlive: 50 * time.Millisecond, Clock: clock.NewReal()})
+		Creds: authmock.NewCredentialLookup(t), Playback: pb, Stopping: f.stopping, SessionAlive: 50 * time.Millisecond,
+		MaxTokenChannels: 2, MaxViewerChannels: 3, Clock: clock.NewReal()})
 	require.NoError(t, err)
 	router := chi.NewRouter()
 	routes.Register(router)
@@ -235,7 +236,7 @@ func TestMediaSessionWebSocket(t *testing.T) {
 	// Revoked: the channel says so and closes.
 	claims, err := f.playback.Verify(ctx, tok, "lms", "courses/intro.mp4", "")
 	require.NoError(t, err)
-	require.NoError(t, f.playback.Revoke(ctx, claims.SessionID))
+	require.NoError(t, f.playback.Revoke(ctx, claims.Bucket, claims.SessionID))
 	_, data, err = conn.Read(ctx)
 	require.NoError(t, err)
 	assert.Contains(t, string(data), `"t":"closed"`)
@@ -253,6 +254,48 @@ func TestMediaSessionWebSocket(t *testing.T) {
 	close(f.stopping)
 	_, _, err = conn2.Read(ctx)
 	assert.Equal(t, websocket.StatusGoingAway, websocket.CloseStatus(err))
+}
+
+// TestMediaSessionChannels: a token holds at most MaxTokenChannels open
+// channels on a node, the tokens of a viewer MaxViewerChannels; a channel
+// closed frees its place.
+//
+// covers: S-OBJ-18
+func TestMediaSessionChannels(t *testing.T) {
+	f := newSessionFixture(t, nil)
+	ctx := context.Background()
+	wsURL := func(tok string) string {
+		return "ws" + strings.TrimPrefix(f.srv.URL, "http") + s3.MediaPrefix + "lms/session?key=courses%2Fintro.mp4&pt=" + url.QueryEscape(tok)
+	}
+	open := func(tok string) (*websocket.Conn, int) {
+		conn, resp, err := websocket.Dial(ctx, wsURL(tok), nil)
+		if err != nil {
+			require.NotNil(t, resp, err)
+			return nil, resp.StatusCode
+		}
+		t.Cleanup(func() { _ = conn.CloseNow() })
+		return conn, http.StatusSwitchingProtocols
+	}
+	one, two := f.token(t), f.token(t)
+	first, status := open(one)
+	require.Equal(t, http.StatusSwitchingProtocols, status)
+	_, status = open(one)
+	require.Equal(t, http.StatusSwitchingProtocols, status)
+	_, status = open(one)
+	assert.Equal(t, http.StatusServiceUnavailable, status, "a third channel of the token")
+	_, status = open(two)
+	require.Equal(t, http.StatusSwitchingProtocols, status, "another token of the viewer")
+	_, status = open(two)
+	assert.Equal(t, http.StatusServiceUnavailable, status, "a fourth channel of the viewer")
+
+	require.NoError(t, first.Close(websocket.StatusNormalClosure, ""))
+	assert.Eventually(t, func() bool {
+		conn, status := open(two)
+		if conn != nil {
+			_ = conn.CloseNow()
+		}
+		return status == http.StatusSwitchingProtocols
+	}, 5*time.Second, 20*time.Millisecond, "a channel closed frees its place")
 }
 
 // TestMediaSessionPost: the same session without WebSocket (a proxy that

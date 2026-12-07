@@ -225,6 +225,7 @@ packages:
       BucketPolicyProvider:
       SharedStore:
       AccessRules:
+      PublicAccessBlock:
   github.com/r3n3r0/nexo/internal/service/preflight:
     interfaces:
       Service:

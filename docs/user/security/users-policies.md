@@ -12,8 +12,10 @@ request is denied.
 - Use it only for administration: for applications create users or access keys with the minimum permissions.
 - `nexoctl admin config set local api root_access=off` prevents the use of the root credentials on the S3
   API (the console and the Admin API stay reachable, so it can always be turned back on).
-- Changing the root password requires restarting every node with the new value; the root credentials also
-  sign the tokens between nodes and encrypt the IAM export.
+- The root password cannot be changed once the deployment holds data: it derives the key of the IAM store
+  and of the sealed data on the drives, and a node started with another password refuses to start (wrong
+  key). There is no re-key yet: choose it at installation and keep it. The root credentials also sign the
+  tokens between nodes and encrypt the IAM export.
 
 ## Users and groups
 
@@ -186,6 +188,13 @@ of the distributions) without `s3:GetObject`, which downloads the original. A bu
 
 Whoever may read an object (`s3:GetObject`) may stream it too.
 
+A bucket policy governs the `s3:` and `nexo:` actions only: `"Action": "*"` is refused (write `s3:*`), and no
+statement, `NotAction` included, reaches the `admin:` actions on the bucket.
+
+Its `Principal` names users: `"alice"` or `"arn:aws:iam::<account>:user/alice"` match the user, her access keys and
+her temporary credentials; a single access key is named `"accesskey:KEY"`, as in the access rules (a bare name never
+matches an access key id).
+
 ### Simulator
 
 Before applying a policy, or to understand an `AccessDenied`:
@@ -268,6 +277,10 @@ The XML response contains `AccessKeyId`, `SecretAccessKey`, `SessionToken` and `
 credentials cannot call `AssumeRole` themselves. A presigned URL signed with STS credentials expires at the
 latest with the session.
 
+The signature must cover the form of the request, which carries the session policy and the duration:
+`X-Amz-Content-Sha256: UNSIGNED-PAYLOAD` and the `STREAMING-*` payloads are refused with a body (the AWS SDKs,
+the AWS CLI and `curl --aws-sigv4` sign it).
+
 ## Identity federation (OpenID Connect, LDAP)
 
 Users of an external identity provider sign in to the console and obtain temporary credentials without a Nexo
@@ -297,7 +310,7 @@ nexoctl admin config set local identity_openid enable=on \
 | `scopes` | `openid,profile,email` | scopes of the console login |
 | `claim_name` | `policy` | claim listing Nexo policies (comma-separated string or array) |
 | `groups_claim` | `groups` | claim listing the groups |
-| `username_claim` | `preferred_username` | name of the user (then `email`, then `sub`) |
+| `username_claim` | `preferred_username` | name of the user (then `email` when `email_verified` is true, then `sub`) |
 | `display_name` | `SSO` | label of the button on the login page |
 | `redirect_uri` | console URL + `/api/v1/auth/openid/callback` | the redirect URI registered at the provider |
 
@@ -306,6 +319,12 @@ The login page shows **Sign in with <display_name>**: the console runs the autho
 `--browser-redirect-url` set it is `<that URL>/api/v1/auth/openid/callback`, otherwise the URL of the console as
 the browser reaches it. The console session lasts the configured session lifetime (12 hours), not the lifetime of
 the ID token.
+
+The first login binds the user name (`openid:<username>`) to the issuer and the `sub` of its token: a later
+token naming the same user with another subject or issuer is refused (403), so a user who can change their
+`preferred_username` at the provider cannot take over another user's policies, shares and home directory.
+The principal stays `openid:<username>`. Changing provider (another issuer) therefore refuses the names
+already used: prefer a `username_claim` the users cannot edit.
 
 Applications trade an ID token for S3 credentials with `AssumeRoleWithWebIdentity` (no signature needed; the
 token audience must be `client_id`):
@@ -333,7 +352,10 @@ LDAP, for tests only. Nexo binds with the lookup account, finds the user with `u
 the escaped username; exactly one entry must match), binds as the user to check the password, then lists its
 groups with `group_search_filter` (`%d` is the DN of the user, `%s` the username), named by
 `group_name_attribute` (default `cn`). For Active Directory use `(sAMAccountName=%s)` and
-`(&(objectClass=group)(member=%d))`. Five failed attempts within a minute lock a username out for a minute.
+`(&(objectClass=group)(member=%d))`. The user name is the value of the filter attribute as the directory stores it
+(`Alice` and `alice` are the same `ldap:<name>`), or the typed name in lower case when the filter compares
+several attributes. Five failed attempts of a client within a minute lock that client out of the username for a
+minute; the other clients can still log in with it.
 
 The console login page then offers **Directory (LDAP)**. Applications use `AssumeRoleWithLDAPIdentity` (form
 fields `LDAPUsername` and `LDAPPassword` in the body, never in the URL):

@@ -347,6 +347,11 @@ func TestCreateValidation(t *testing.T) {
 	}{
 		{"anonymous", with(func(in *share.CreateInput) { in.Owner = *domain.Anonymous() }), domain.ErrAccessDenied},
 		{"no owner", with(func(in *share.CreateInput) { in.Owner = domain.Identity{} }), domain.ErrAccessDenied},
+		// Regression: refused before the authorization, instead of failing
+		// at the creation of the service account (user not found).
+		{"federated owner", with(func(in *share.CreateInput) {
+			in.Owner = domain.Identity{AccessKey: "FEDKEY", Parent: iam.FederatedParent("openid", "carol")}
+		}), domain.ErrAccessDenied},
 		{"bad bucket", with(func(in *share.CreateInput) { in.Bucket = "No_Such" }), domain.ErrInvalidBucketName},
 		{"system bucket", with(func(in *share.CreateInput) { in.Bucket = domain.SystemBucket }), nil},
 		{"empty key", with(func(in *share.CreateInput) { in.Key = "" }), domain.ErrInvalidObjectName},

@@ -2,6 +2,7 @@ package s3
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -269,7 +270,10 @@ func (a *authorizer) check(r *http.Request, action policy.Action, bucketName, ob
 		if err != nil || !a.tagsMayMatter(ctx, args) {
 			return decision, err
 		}
-		tags := a.existingTags(ctx, bucketName, object, versionID)
+		tags, err := a.existingTags(ctx, bucketName, object, versionID)
+		if err != nil {
+			return policy.Decision{}, err
+		}
 		if len(tags) == 0 {
 			return decision, nil
 		}
@@ -316,18 +320,28 @@ func (a *authorizer) tagsMayMatter(ctx context.Context, args policy.Args) bool {
 }
 
 // existingTags returns the s3:ExistingObjectTag/<key> values of a version
-// (none for a missing object). The tags are read without the namespace
-// lock: the decision is taken before the operation, as S3 does.
-func (a *authorizer) existingTags(ctx context.Context, bucketName, object, versionID string) map[string][]string {
+// (none for a missing object or version, or a delete marker, which has no
+// tags and which DeleteObjectVersion may remove). The tags are read without the
+// namespace lock: the decision is taken before the operation, as S3 does.
+// Any other failure is returned, so that the decision fails closed: a
+// deny depending on the tags must not be skipped because they could not
+// be read.
+func (a *authorizer) existingTags(ctx context.Context, bucketName, object, versionID string) (map[string][]string, error) {
 	info, err := a.objects.GetObjectInfo(ctx, bucketName, object, objectpkg.GetObjectOptions{VersionID: versionID, NoLock: true})
-	if err != nil || len(info.Tags) == 0 {
-		return nil
+	switch {
+	case errors.Is(err, domain.ErrObjectNotFound), errors.Is(err, domain.ErrNoSuchVersion), errors.Is(err, domain.ErrBucketNotFound),
+		errors.Is(err, domain.ErrMethodNotAllowed):
+		return nil, nil
+	case err != nil:
+		return nil, fmt.Errorf("s3: tags of %s/%s for the authorization: %w", bucketName, object, err)
+	case len(info.Tags) == 0:
+		return nil, nil
 	}
 	out := make(map[string][]string, len(info.Tags))
 	for k, v := range info.Tags {
 		out[keyExistingObjectTagPrefix+k] = []string{v}
 	}
-	return out
+	return out, nil
 }
 
 // allowed reports whether the request may perform action on the version

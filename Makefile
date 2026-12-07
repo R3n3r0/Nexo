@@ -66,7 +66,7 @@ REDOCLY_VERSION     ?= 2.56.1
 export CGO_ENABLED ?= 0
 
 .PHONY: all build publish-images build-go build-web build-embedded e2e test test-race test-integration test-cluster test-compose test-proxy test-s3compat test-mint test-upgrade bench-rpc lint web-lint \
-        web-test generate fmt clean run-single run-snmd run-cluster docker docker-nexoctl docker-media-worker build-media-worker bench-media help security fuzz bench \
+        web-test generate fmt clean run-single run-snmd run-cluster docker docker-nexoctl docker-media-worker build-media-worker bench-media help security fuzz bench bench-usecases \
         release-tools release-check release-snapshot release-smoke helm-lint systemd-verify hadolint packaging \
         docs docs-check docs-api docs-tools docs-site traceability traceability-check dco zap-scan screenshots demo-gif \
         operator-build operator-manifests operator-test operator-lint operator-check docker-operator
@@ -178,6 +178,14 @@ bench-media:
 	  NEXO_OPENH264="$$lib" $(GO) test -run '^$$' -bench . -benchmem -count $${BENCH_COUNT:-1} \
 	    ./internal/service/media/ ./internal/mediaworker/openh264/ ./internal/mediaworker/transcode/ \
 	    ./internal/mediaworker/imaging/; } | tee "$$out" && \
+	echo "saved in $$out"
+
+## bench-usecases: run the end-to-end benchmarks of the use cases of docs/bench/usecases.md (small objects, transfers, multipart, listing, versioning, authorization, quota, mixed workload, video streaming, website) against in-process servers and save them with the machine they ran on in bin/bench/usecases/<date>.txt; PERF_MODES picks the modes (default snsd,snmd; add cluster), BENCH=<regexp> narrows the cases (e.g. UseCases/snmd/Listing), BENCH_TIME (default 1s) and BENCH_COUNT (default 1) as in go test
+bench-usecases:
+	@mkdir -p $(BIN_DIR)/bench/usecases && out="$(BIN_DIR)/bench/usecases/$$(date -u +%Y%m%dT%H%M%SZ).txt" && \
+	{ test/bench/machine.sh; echo; \
+	  NEXO_PERF_MODES="$${PERF_MODES:-snsd,snmd}" $(GO) test -run '^$$' -bench "$${BENCH:-UseCases}" \
+	    -benchtime $${BENCH_TIME:-1s} -count $${BENCH_COUNT:-1} -timeout 60m ./test/perf/; } | tee "$$out" && \
 	echo "saved in $$out"
 
 ## lint: run gofmt, go vet and golangci-lint

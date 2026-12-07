@@ -17,6 +17,7 @@ import (
 	"github.com/r3n3r0/nexo/internal/domain"
 	"github.com/r3n3r0/nexo/internal/service/lock"
 	"github.com/r3n3r0/nexo/internal/service/object"
+	"github.com/r3n3r0/nexo/internal/service/policy"
 )
 
 // Limits of the bucket configuration documents.
@@ -304,13 +305,34 @@ func (s *service) SetPolicy(ctx context.Context, name string, policy json.RawMes
 	if len(policy) == 0 || len(policy) > s.opts.maxDocumentSize || !json.Valid(policy) {
 		return domain.NewS3Error(domain.ErrInvalidArgument, "MalformedPolicy", "Policies must be valid JSON and the first byte must be '{'")
 	}
-	if _, err := s.deps.Policy.ParseBucketPolicy(ctx, name, policy); err != nil {
+	doc, err := s.deps.Policy.ParseBucketPolicy(ctx, name, policy)
+	if err != nil {
 		return fmt.Errorf("bucket: policy of %s: %w", name, err)
+	}
+	if err := s.checkPublicPolicy(ctx, name, doc); err != nil {
+		return err
 	}
 	return s.update(ctx, name, func(m *Metadata) error {
 		m.Policy = append(json.RawMessage(nil), policy...)
 		return nil
 	})
+}
+
+// checkPublicPolicy refuses a public bucket policy while the block public
+// access in the reject mode is in effect on the bucket (BlockPublicPolicy);
+// a setting that cannot be read refuses it too.
+func (s *service) checkPublicPolicy(ctx context.Context, name string, doc *domain.Policy) error {
+	if s.deps.PublicAccess == nil || !s.deps.Policy.IsPublic(ctx, doc) {
+		return nil
+	}
+	blocked, reject, err := s.deps.PublicAccess.PublicAccessBlock(ctx, name)
+	if err != nil {
+		return fmt.Errorf("bucket: block public access of %s: %w", name, err)
+	}
+	if blocked && reject {
+		return fmt.Errorf("bucket: policy of %s: %w", name, policy.ErrPublicPolicyBlocked)
+	}
+	return nil
 }
 
 // IsPublic implements Service.

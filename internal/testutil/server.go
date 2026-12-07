@@ -137,6 +137,8 @@ type settings struct {
 	pki *testPKI
 	// kes starts a simulated KES server as the KMS (WithKES).
 	kes bool
+	// logLevel is the level of the logs sent to the test log (Quiet).
+	logLevel slog.Level
 }
 
 // Option customizes StartServer.
@@ -171,6 +173,18 @@ func WithClock(c clock.Clock) Option {
 // one.
 func WithDir(dir string) Option {
 	return func(s *settings) { s.dir = dir }
+}
+
+// Quiet sends only the warnings and the errors of the application to the
+// test log and keeps the default log level of the server (info) instead of
+// debug: the benchmarks, whose logs are always printed, are not slowed
+// down by a debug line per request, in the test log nor in the log ring
+// of the console.
+func Quiet() Option {
+	return func(s *settings) {
+		s.logLevel = slog.LevelWarn
+		s.cfg.LogLevel = config.Default().LogLevel
+	}
 }
 
 // StartServer builds and starts the application on free ports and stops it
@@ -228,7 +242,7 @@ func StartCluster(t testing.TB, nodes, drivesPerNode int, opts ...Option) *Serve
 }
 
 func newSettings(opts []Option) settings {
-	st := settings{cfg: config.Default()}
+	st := settings{cfg: config.Default(), logLevel: slog.LevelDebug}
 	st.cfg.RootUser = RootUser
 	st.cfg.RootPassword = RootPassword
 	st.cfg.LogLevel = "debug"
@@ -273,7 +287,7 @@ func newServer(t testing.TB, st settings) *Server {
 		RootUser:     st.cfg.RootUser,
 		RootPassword: st.cfg.RootPassword,
 		Clock:        st.clock,
-		logger:       slog.New(slog.NewTextHandler(testWriter{t}, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		logger:       slog.New(slog.NewTextHandler(testWriter{t}, &slog.HandlerOptions{Level: st.logLevel})),
 	}
 	t.Cleanup(func() {
 		if err := srv.stop(); err != nil {

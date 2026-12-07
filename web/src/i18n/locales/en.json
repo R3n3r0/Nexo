@@ -947,6 +947,10 @@
     }
   },
   "shareDialog": {
+    "federated": {
+      "hint": "Signed in through single sign-on or LDAP: managed share links need a Nexo user, so this session creates raw presigned links only.",
+      "prefix": "Signed in through single sign-on or LDAP: a folder can only be shared with a managed link, which needs a Nexo user."
+    },
     "title": "Share {{name}}",
     "formLabel": "Share settings",
     "version": "Version {{version}}",

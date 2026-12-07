@@ -19,6 +19,7 @@ import (
 	"github.com/r3n3r0/nexo/internal/service/idp"
 	"github.com/r3n3r0/nexo/internal/service/policy"
 	"github.com/r3n3r0/nexo/internal/transport/http/httpx"
+	"github.com/r3n3r0/nexo/internal/transport/http/middleware"
 )
 
 // STS protocol constants (AWS Query protocol, API version 2011-06-15).
@@ -286,7 +287,7 @@ func (h *stsRoutes) federate(r *http.Request, params url.Values, id idp.Identity
 		return nil, "", err
 	}
 	in := iam.FederatedInput{
-		Provider: id.Provider, Subject: id.Subject, Username: id.Username, Groups: id.Groups, PolicyNames: id.PolicyNames,
+		Provider: id.Provider, Subject: id.Subject, Issuer: id.Issuer, Username: id.Username, Groups: id.Groups, PolicyNames: id.PolicyNames,
 		Claims: id.Claims, Policy: p, Duration: d, NotAfter: id.Expiry, RoleSessionName: params.Get("RoleSessionName"),
 	}
 	creds, err := h.deps.IAM.AssumeFederated(r.Context(), in)
@@ -395,7 +396,7 @@ func (h *stsRoutes) assumeRoleWithLDAP(w http.ResponseWriter, r *http.Request, p
 		h.fail(w, r, stsError(domain.ErrInvalidArgument, "MissingParameter", "LDAPUsername and LDAPPassword are required."))
 		return
 	}
-	id, err := h.deps.IDP.LDAP(r.Context(), user, password)
+	id, err := h.deps.IDP.LDAP(r.Context(), idp.LDAPInput{Username: user, Password: password, Client: middleware.ClientOf(r).IP})
 	if err != nil {
 		h.fail(w, r, idpError(err, "AccessDenied"))
 		return

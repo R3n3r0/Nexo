@@ -230,9 +230,9 @@ func (p MediaProtection) Clone() MediaProtection {
 	return p
 }
 
-// MediaTracePrefix holds the trace records of the forensic watermark of a
-// bucket (MediaTrace, encrypted by the server): one per playback token of
-// a video marked by it.
+// MediaTracePrefix held the trace records of the forensic watermark of a
+// bucket (MediaTrace, encrypted by the server) before the system store
+// kept them: they are still read when tracing a leak.
 const MediaTracePrefix = MediaSidecarPrefix + ".forensic/"
 
 // MediaTraceBits is the length of the code of the forensic watermark: the

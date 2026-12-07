@@ -72,9 +72,12 @@ for reads and writes; usable capacity 75%.
   deployment ID (`bootstrap/config`) and sign valid tokens.
 - Rejections: every rejection (token, deployment, version, client certificate) is logged at Warn level with
   remote address and path (never the token), at most once per address and reason per minute, and counted in
-  `nexo_rpc_auth_refused_total{reason}`; an address that accumulates 20 authentication failures is
-  rejected without verification (429) until its credit refills (one every 3 s): the server is not a fast
-  oracle for the root password.
+  `nexo_rpc_auth_refused_total{reason}`; an address (an IPv6 /64 counts as one address) that accumulates 20
+  authentication failures is rejected without verification (429) until its credit refills (one every 3 s).
+  The failures of all the addresses together share a credit ten times larger (200, one every 0.3 s): once it is
+  spent only the addresses that authenticated in the last 10 minutes are verified. When the table of addresses
+  is full, the addresses without room share one credit: the limiter fails closed. The server is not a fast
+  oracle for the root password, even from rotating addresses.
 - Transport: HTTP/2 only. With `http` endpoints the traffic and the tokens are in clear text (warning at startup): the
   token binding limits passive eavesdropping, not an active attacker, so TLS is required on
   untrusted networks. With `--tls-internode-verify` (`NEXO_TLS_INTERNODE_VERIFY`, `https` endpoints) TLS is
@@ -164,6 +167,8 @@ for reads and writes; usable capacity 75%.
   version id, mod-time, ETag, delete marker), which the remote accepts with `s3:ReplicateObject`/`ReplicateDelete`/
   `ReplicateTags` and stores as `REPLICA` without queueing it again (no ping-pong). The version keeps its id and
   mod-time on both sides, so xl.meta orders concurrent writes the same way everywhere: last writer wins on mod-time.
+  A replica id already taken is never replaced: the same version (kind, mod-time, size, ETag) again is a no-op
+  (a retry), anything else is `409 OperationAborted`; the default retention of a replica counts from its arrival.
   Failures are retried with exponential backoff (1 s to 5 min, 30 attempts) and end as `FAILED`. Targets (endpoint,
   bucket, sealed credentials, ARN `arn:nexo:replication::<id>:<bucket>`) live in the system store; a resync job on
   the leader walks the versions, HEADs the remote and queues what it lacks.

@@ -51,6 +51,9 @@ NEXO_CONSOLE_ADDRESS). Precedence: flags > environment > --config file.`,
 				return err
 			}
 			logger := newLogger(deps, cfg)
+			for _, w := range cfg.Warnings {
+				logger.Warn(w)
+			}
 			if dryRun {
 				return dryRunReport(cmd, cfg, app.WithLogger(logger))
 			}
@@ -133,7 +136,7 @@ func dryRunReport(cmd *cobra.Command, cfg config.Static, opts ...app.Option) err
 	if rep.DeploymentID != "" {
 		_, _ = fmt.Fprintf(out, "  deployment: %s\n", rep.DeploymentID)
 	}
-	for _, w := range rep.Warnings {
+	for _, w := range append(cfg.Warnings, rep.Warnings...) {
 		_, _ = fmt.Fprintf(out, "  warning: %s\n", w)
 	}
 	return nil

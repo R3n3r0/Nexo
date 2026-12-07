@@ -20,7 +20,10 @@ import (
 type accessWiring struct {
 	matcher match.Service
 	eval    accessrule.Evaluator
-	opts    []accessrule.Option
+	// public is the block public access of the bucket policies (policy
+	// engine and bucket service), read like that of the access rules.
+	public policy.PublicAccessBlock
+	opts   []accessrule.Option
 }
 
 // newAccessEvaluator builds the evaluator of the access rules, which reads
@@ -34,11 +37,15 @@ func newAccessEvaluator(cfg config.Static, buckets bucket.MetadataStore, dyn con
 			accessrule.WithBlockPublicDefault(cfg.BlockPublicAccess, accessrule.BlockPublicMode(cfg.BlockPublicAccessMode)),
 		},
 	}
-	var err error
-	w.eval, err = accessrule.NewEvaluator(accessrule.EvaluatorDeps{
+	deps := accessrule.EvaluatorDeps{
 		Source: buckets, Matcher: w.matcher, Config: dyn, Secrets: accessrule.NewStaticSecrets(cfg.Secrets),
 		Clock: clk, Logger: logger.With("component", "accessrule"),
-	}, w.opts...)
+	}
+	var err error
+	if w.eval, err = accessrule.NewEvaluator(deps, w.opts...); err != nil {
+		return w, err
+	}
+	w.public, err = accessrule.NewPublicAccessBlock(deps, w.opts...)
 	return w, err
 }
 

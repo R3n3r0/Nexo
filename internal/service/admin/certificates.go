@@ -74,13 +74,16 @@ func NewCertificateManager(deps CertificateManagerDeps, opts ...CertificateManag
 // usage maps the certificates to the distributions using them.
 type usage struct {
 	uploads map[string][]string
-	// managed are the ACME certificates with their distributions.
-	managed []ManagedCertificate
+	// managed are the ACME certificates with their distributions;
+	// disabled names the ones of disabled distributions (kept, never
+	// ordered).
+	managed  []ManagedCertificate
+	disabled map[string]bool
 }
 
 // usage computes the distributions using each certificate.
 func (m *certificateManager) usage(ctx context.Context) (usage, error) {
-	u := usage{uploads: map[string][]string{}}
+	u := usage{uploads: map[string][]string{}, disabled: map[string]bool{}}
 	var dists []distribution.Distribution
 	if m.deps.Distributions != nil {
 		var err error
@@ -109,6 +112,9 @@ func (m *certificateManager) usage(ctx context.Context) (usage, error) {
 			}
 		}
 		u.managed = append(u.managed, mc)
+		if md.Disabled {
+			u.disabled[md.ID] = true
+		}
 	}
 	return u, nil
 }
@@ -160,7 +166,12 @@ func (m *certificateManager) List(ctx context.Context) (*CertificateList, error)
 		out.Items = append(out.Items, CertificateInfo{Certificate: c, UsedBy: u.usedBy(c)})
 	}
 	for _, mc := range u.managed {
-		if c, ok := byID[mc.ID]; ok {
+		c, ok := byID[mc.ID]
+		if !ok && u.disabled[mc.ID] {
+			// Not pending: a disabled distribution orders nothing.
+			continue
+		}
+		if ok {
 			mc.State, mc.Certificate = ACMEIssued, &c
 		}
 		out.ACME.Managed = append(out.ACME.Managed, mc)

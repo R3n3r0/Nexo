@@ -27,7 +27,11 @@ Each version shows its state in the `x-amz-replication-status` header of `HEAD` 
   suspended.
 - Credentials for the remote with `s3:PutObject`, `s3:DeleteObject` and `s3:PutObjectTagging` on the remote
   bucket. When the remote is a Nexo server it also checks `s3:ReplicateObject`, `s3:ReplicateDelete` and
-  `s3:ReplicateTags`: these actions let the writer set the version ID and the time of the version.
+  `s3:ReplicateTags`: these actions let the writer set the version ID and the time of the version. A version
+  ID that already exists on the remote is never replaced: sending the same version again (same kind, time,
+  size and ETag) is accepted and changes nothing, anything else is refused with `409 OperationAborted`, so a
+  replica request cannot overwrite or delete a version protected by Object Lock. When the remote bucket has
+  a default retention, a replica gets it counted from the time it arrives, not from its original time.
 - On the source, `admin:SetBucketTarget` to register a remote and `s3:PutReplicationConfiguration` to set the
   rules (`admin:GetBucketTarget` and `s3:GetReplicationConfiguration` to read them,
   `s3:ResetBucketReplicationState` for a resync).

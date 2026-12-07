@@ -145,13 +145,15 @@ func (s *server) Wrap(next http.Handler) http.Handler {
 }
 
 // authenticate verifies the client certificate (mutual TLS) and the
-// internode token of every call. A remote address that keeps failing is
-// refused without verification for a while; the failures are logged as
-// warnings, at most once per address and window.
+// internode token of every call. A remote address (an IPv6 /64) that
+// keeps failing, or any remote that has not authenticated recently while
+// the failures of all the remotes exceed their allowance, is refused
+// without verification for a while; the failures are logged as warnings,
+// at most once per address and window.
 func (s *server) authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
-		remote := remoteHost(r.RemoteAddr)
+		remote := remoteKey(r.RemoteAddr)
 		if !s.failures.allow(remote, s.deps.Clock.Now()) {
 			s.refuse(w, r, remote, refusedThrottled, fmt.Errorf("%w: rpc: too many failed authentications from %s", domain.ErrTooManyRequests, remote))
 			return
@@ -180,6 +182,7 @@ func (s *server) authenticate(next http.Handler) http.Handler {
 			s.fail(w, r, remote, reason, err)
 			return
 		}
+		s.failures.succeeded(remote, s.deps.Clock.Now())
 		path := strings.TrimPrefix(r.URL.Path, Prefix)
 		switch {
 		case claims.Unbound && !bootstrapCall(path):

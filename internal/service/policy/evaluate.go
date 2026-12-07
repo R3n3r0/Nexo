@@ -187,6 +187,7 @@ func (s *service) evaluate(ctx context.Context, args Args, trace bool) (Decision
 		deny, parentAllow, inlineAllow, bucketAllow *hit
 		hasInline                                   bool
 		evaluated                                   []EvaluatedStatement
+		blocked                                     *bool
 	)
 scan:
 	for d := range docs {
@@ -197,6 +198,10 @@ scan:
 		for i := range doc.policy.Statement {
 			stmt := &doc.policy.Statement[i]
 			mismatch := matchStatement(stmt, req, doc.source == SourceBucket)
+			if mismatch == MismatchNone && doc.source == SourceBucket && id.IsAnonymous && statementIsPublic(stmt) &&
+				s.publicBlocked(ctx, args, &blocked) {
+				mismatch = MismatchBlockedPublic
+			}
 			if trace {
 				evaluated = append(evaluated, EvaluatedStatement{
 					Source: doc.source, PolicyName: doc.name, Group: doc.group, Index: i, Sid: stmt.SID,
@@ -246,6 +251,28 @@ scan:
 	d.Evaluated = evaluated
 	d.EvaluatedRules = rules.Evaluated
 	return d, nil
+}
+
+// publicBlocked reports whether the block public access is in effect on
+// the bucket of args (Deps.PublicAccess), read once per evaluation into
+// *cached: the public statements of its bucket policy then grant nothing
+// to anonymous callers (RestrictPublicBuckets). A setting that cannot be
+// read blocks (fail closed), as for the access rules.
+func (s *service) publicBlocked(ctx context.Context, args Args, cached **bool) bool {
+	if *cached != nil {
+		return **cached
+	}
+	on := false
+	if s.deps.PublicAccess != nil && !args.ignoreBlock {
+		var err error
+		on, _, err = s.deps.PublicAccess.PublicAccessBlock(ctx, args.Bucket)
+		if err != nil {
+			s.deps.Logger.WarnContext(ctx, "policy: block public access unknown, blocking", "bucket", args.Bucket, "err", err)
+			on = true
+		}
+	}
+	*cached = &on
+	return on
 }
 
 func firstHit(current, h *hit) *hit {
@@ -445,7 +472,7 @@ func (s *service) bucketPolicy(ctx context.Context, args Args) (*domain.Policy, 
 	if len(raw) == 0 {
 		return nil, nil
 	}
-	p, err := s.ParseBucketPolicy(ctx, args.Bucket, raw)
+	p, err := s.parseBucketPolicy(args.Bucket, raw, true)
 	if err != nil {
 		return nil, fmt.Errorf("policy: stored bucket policy of %s: %w: %v", args.Bucket, domain.ErrInvalidFormat, err)
 	}
@@ -454,10 +481,15 @@ func (s *service) bucketPolicy(ctx context.Context, args Args) (*domain.Policy, 
 
 // matchStatement reports the first element of the statement that does not
 // match the request, or MismatchNone when the statement applies.
-// principals are checked for bucket policy statements only.
+// principals are checked for bucket policy statements only, which apply
+// to the S3 and Nexo actions only: neither "*" nor NotAction in a bucket
+// policy reaches the admin actions scoped to the bucket.
 func matchStatement(stmt *domain.Statement, req *request, bucketPolicy bool) Mismatch {
 	if bucketPolicy && !principalApplies(stmt, req.identity) {
 		return MismatchPrincipal
+	}
+	if bucketPolicy && !isBucketAction(req.action) {
+		return MismatchAction
 	}
 	switch {
 	case len(stmt.Action) > 0:
@@ -550,9 +582,17 @@ func principalApplies(stmt *domain.Statement, id *domain.Identity) bool {
 	}
 }
 
+// principalAccessKeyPrefix starts a principal naming one access key
+// (accesskey:KEY, as in the access rules): the other forms name users, so
+// that an access key whose id happens to equal a user name never gets the
+// grants of that user.
+const principalAccessKeyPrefix = "accesskey:"
+
 // principalMatches reports whether the principal element names the caller:
-// "*" (everyone, anonymous included), the access key, the effective user
-// or an IAM user ARN of either (arn:aws:iam::<any account>:user/<name>).
+// "*" (everyone, anonymous included), the effective user (the user itself,
+// the parent of its access keys and STS sessions) by name or by IAM user
+// ARN (arn:aws:iam::<any account>:user/<name>), or the access key in the
+// explicit form accesskey:KEY.
 func principalMatches(p *domain.Principal, id *domain.Identity) bool {
 	if p.IsWildcard() {
 		return true
@@ -560,21 +600,22 @@ func principalMatches(p *domain.Principal, id *domain.Identity) bool {
 	if id.IsAnonymous {
 		return false
 	}
-	names := []string{id.EffectiveUser()}
-	if id.AccessKey != "" && id.AccessKey != id.EffectiveUser() {
-		names = append(names, id.AccessKey)
-	}
+	u := id.EffectiveUser()
 	for _, pattern := range p.AWS {
-		for _, n := range names {
-			if n == "" {
-				continue
-			}
-			if matchWildcard(pattern, n, false) || matchWildcard(pattern, "arn:aws:iam:::user/"+n, false) {
+		if key, ok := strings.CutPrefix(pattern, principalAccessKeyPrefix); ok {
+			if id.AccessKey != "" && matchWildcard(key, id.AccessKey, false) {
 				return true
 			}
-			if strings.HasPrefix(pattern, "arn:aws:iam::") && strings.HasSuffix(pattern, ":user/"+n) {
-				return true
-			}
+			continue
+		}
+		if u == "" {
+			continue
+		}
+		if matchWildcard(pattern, u, false) || matchWildcard(pattern, "arn:aws:iam:::user/"+u, false) {
+			return true
+		}
+		if strings.HasPrefix(pattern, "arn:aws:iam::") && strings.HasSuffix(pattern, ":user/"+u) {
+			return true
 		}
 	}
 	return false
