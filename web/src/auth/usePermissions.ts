@@ -89,6 +89,7 @@ export const CacheActions = {
 export const MonitoringActions = {
   prometheus: 'admin:Prometheus',
   serverInfo: 'admin:ServerInfo',
+  dataUsage: 'admin:DataUsageInfo',
   trace: 'admin:ServerTrace',
   consoleLog: 'admin:ConsoleLog',
 } as const;

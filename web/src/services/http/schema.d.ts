@@ -478,6 +478,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/insights": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Tiering suggestions and space forecasts
+         * @description The report of the insights (D-MON-04): the large top-level prefixes nobody
+         *     read for `coldAfterDays` days that no transition rule covers (`transition`),
+         *     the transition rules whose transitioned versions were read at least 100
+         *     times over the last week (`hot-transition`), and the linear forecasts of
+         *     the raw capacity of the drives and of the size of the buckets toward their
+         *     quota. Computed at most once a minute. 501 when the insights are disabled
+         *     (NEXO_INSIGHTS=false).
+         */
+        get: operations["getInsights"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/buckets": {
         parameters: {
             query?: never;
@@ -4895,6 +4921,94 @@ export interface components {
             nodes: components["schemas"]["MetricNodeSeries"][];
             cluster: components["schemas"]["MetricPoint"][];
         };
+        InsightsReport: {
+            /** Format: date-time */
+            generatedAt: string;
+            /**
+             * Format: date-time
+             * @description When the access telemetry started (absent before the first flush).
+             */
+            since?: string;
+            coldAfterDays: number;
+            /** @description The remote tiers a transition may name. */
+            tiers: string[];
+            suggestions: components["schemas"]["InsightSuggestion"][];
+            forecasts: components["schemas"]["InsightForecast"][];
+            /** @description The use of every prefix the telemetry saw over the last coldAfterDays days, the most read first (at most 500). */
+            activity: components["schemas"]["InsightActivity"][];
+        };
+        InsightActivity: {
+            bucket: string;
+            /** @description The top-level prefix ("" for the root, "*" for the prefixes beyond the 64 tracked per bucket). */
+            prefix: string;
+            /** Format: int64 */
+            size: number;
+            /** Format: int64 */
+            reads: number;
+            /** Format: int64 */
+            readBytes: number;
+            /** Format: int64 */
+            writes: number;
+            /** Format: int64 */
+            writeBytes: number;
+            /** Format: date-time */
+            lastRead?: string;
+            /** Format: date-time */
+            lastWrite?: string;
+        };
+        InsightSuggestion: {
+            /** @enum {string} */
+            kind: "transition" | "hot-transition";
+            bucket: string;
+            /** @description The top-level prefix of a transition, the prefix filter of the rule of a hot transition. */
+            prefix: string;
+            /** Format: int64 */
+            size: number;
+            /** Format: int64 */
+            objects: number;
+            /**
+             * Format: date-time
+             * @description The last read seen (absent when none since watchedSince).
+             */
+            lastRead?: string;
+            /** Format: date-time */
+            watchedSince?: string;
+            /**
+             * Format: int64
+             * @description Reads of transitioned versions over the last 7 days (hot transition).
+             */
+            reads?: number;
+            /** Format: int64 */
+            readBytes?: number;
+            ruleId?: string;
+            storageClass?: string;
+            /** @description The age of the transition proposed. */
+            days?: number;
+        };
+        InsightForecast: {
+            /** @enum {string} */
+            kind: "bucket" | "capacity";
+            bucket?: string;
+            /** Format: int64 */
+            current: number;
+            /**
+             * Format: int64
+             * @description The quota of the bucket or the raw capacity (absent when none).
+             */
+            limit?: number;
+            /** @description Growth in bytes per day. */
+            slopePerDay: number;
+            /** @description Coefficient of determination of the fit. */
+            r2: number;
+            points: number;
+            /**
+             * Format: date-time
+             * @description When the trend reaches the limit (absent when not within a year).
+             */
+            reachesLimitAt?: string;
+            /** @enum {string} */
+            confidence: "high" | "medium" | "low";
+        };
         Bucket: {
             name: string;
             /** Format: date-time */
@@ -7759,6 +7873,28 @@ export interface operations {
             };
             400: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    getInsights: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The report. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InsightsReport"];
+                };
+            };
+            501: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
         };
     };
