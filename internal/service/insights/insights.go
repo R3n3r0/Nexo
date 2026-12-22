@@ -110,8 +110,13 @@ func (s *service) Start(context.Context) error {
 	return nil
 }
 
+// stopFlushTimeout bounds the last flush of Stop.
+const stopFlushTimeout = 5 * time.Second
+
 // Stop implements lifecycle.Runner: the loop ends, then the counters are
-// flushed once more.
+// flushed once more, best effort: the other nodes of a cluster may be
+// stopping too (no quorum), and a failure only loses the counters since
+// the last flush, never the stop of the node.
 func (s *service) Stop(ctx context.Context) error {
 	s.runMu.Lock()
 	cancel, done := s.cancel, s.done
@@ -126,7 +131,12 @@ func (s *service) Stop(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	return s.Flush(ctx)
+	fctx, cancelFlush := context.WithTimeout(ctx, stopFlushTimeout)
+	defer cancelFlush()
+	if err := s.Flush(fctx); err != nil {
+		s.deps.Logger.WarnContext(ctx, "insights: last flush", "err", err)
+	}
+	return nil
 }
 
 func (s *service) run(ctx context.Context, done chan struct{}) {

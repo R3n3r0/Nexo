@@ -349,3 +349,23 @@ func TestWrapObjects(t *testing.T) {
 	}, rec.calls)
 	assert.Same(t, inner, insights.WrapObjects(inner, nil))
 }
+
+// failingDocs is a system store without quorum.
+type failingDocs struct{ sysstore.Store }
+
+func (failingDocs) Create(context.Context, string, []byte) ([]byte, error) {
+	return nil, domain.ErrWriteQuorum
+}
+
+// TestStopWithoutQuorum: the last flush of a node whose peers are
+// stopping too fails without failing the stop (regression: the stop of a
+// cluster failed on the lock of insights/since).
+func TestStopWithoutQuorum(t *testing.T) {
+	ctx := context.Background()
+	s, err := insights.New(insights.Deps{Docs: failingDocs{newDocs(t)}, NodeID: "n"})
+	require.NoError(t, err)
+	require.NoError(t, s.Start(ctx))
+	s.RecordWrite("b", "k", 1)
+	require.NoError(t, s.Stop(ctx))
+	assert.ErrorIs(t, s.Flush(ctx), domain.ErrWriteQuorum, "the counters are kept for a later flush")
+}
