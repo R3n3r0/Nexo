@@ -169,6 +169,15 @@ packages:
     interfaces:
       Service:
       Store:
+  github.com/r3n3r0/nexo/internal/service/insights:
+    interfaces:
+      BucketSettings:
+      CapacitySource:
+      LifecycleParser:
+      Recorder:
+      Service:
+      TierLister:
+      UsageSource:
   github.com/r3n3r0/nexo/internal/service/kms:
     interfaces:
       Service:
@@ -376,6 +385,7 @@ packages:
       ReplicationRoutes:
       SiteReplicationRoutes:
       TierRoutes:
+      InsightsRoutes:
       UpdateRoutes:
       CORSRoutes:
       MediaRoutes:
