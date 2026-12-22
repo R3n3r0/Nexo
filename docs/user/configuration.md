@@ -67,6 +67,7 @@ Details in [TLS and certificates](security/tls.md).
 | `NEXO_METADATA_LOG` | `--metadata-log` | `false` | Keeps the metadata of the objects in a segmented log with group commit on each drive (faster small writes); drives are converted at start, and back when disabled. See [Metadata log](operations/metadata-log.md) |
 | `NEXO_STORAGE_CLASS_STANDARD` | `--storage-class-standard` | automatic | Parity of the `STANDARD` class as `EC:n` (SNMD and cluster) |
 | `NEXO_STORAGE_CLASS_RRS` | `--storage-class-rrs` | `EC:1` | Parity of the `REDUCED_REDUNDANCY` class (at most that of `STANDARD`) |
+| `NEXO_INSIGHTS` | `--insights` | `true` | Counts the reads and writes per bucket and top-level prefix and keeps the daily usage history, for the tiering suggestions and the space forecasts of the console. See [Remote tiers](tiering.md#which-data-to-move-the-insights) |
 
 ### Access and distributions
 
