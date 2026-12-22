@@ -324,3 +324,34 @@ func TestLoadACMEDNSNameservers(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"ns1.example.com:53"}, cfg.ACMEDNSNameserverList())
 }
+
+// TestLoadInsights: the insights are on by default; NEXO_INSIGHTS=false or
+// --insights=false turns them off, the flag over the variable.
+func TestLoadInsights(t *testing.T) {
+	base := map[string]string{config.EnvRootUser: "admin", config.EnvRootPassword: "password123"}
+	load := func(env map[string]string, args ...string) (config.Static, error) {
+		merged := map[string]string{}
+		for k, v := range base {
+			merged[k] = v
+		}
+		for k, v := range env {
+			merged[k] = v
+		}
+		l := config.NewLoader(config.WithEnv(envOf(merged)))
+		return l.Load(context.Background(), config.Input{Args: []string{"/data"}, Flags: flagsFrom(t, args...)})
+	}
+	cfg, err := load(nil)
+	require.NoError(t, err)
+	assert.False(t, cfg.InsightsOff, "on by default")
+	cfg, err = load(map[string]string{config.EnvInsights: "false"})
+	require.NoError(t, err)
+	assert.True(t, cfg.InsightsOff)
+	cfg, err = load(map[string]string{config.EnvInsights: "false"}, "--insights=true")
+	require.NoError(t, err)
+	assert.False(t, cfg.InsightsOff, "the flag wins")
+	cfg, err = load(nil, "--insights=false")
+	require.NoError(t, err)
+	assert.True(t, cfg.InsightsOff)
+	_, err = load(map[string]string{config.EnvInsights: "off"})
+	assert.ErrorContains(t, err, config.EnvInsights)
+}

@@ -27,6 +27,7 @@ import (
 	"github.com/r3n3r0/nexo/internal/service/auth"
 	bucketmock "github.com/r3n3r0/nexo/internal/service/bucket/mock"
 	iammock "github.com/r3n3r0/nexo/internal/service/iam/mock"
+	insightsmock "github.com/r3n3r0/nexo/internal/service/insights/mock"
 	lockmock "github.com/r3n3r0/nexo/internal/service/lock/mock"
 	logsmock "github.com/r3n3r0/nexo/internal/service/logs/mock"
 	mediamock "github.com/r3n3r0/nexo/internal/service/media/mock"
@@ -91,6 +92,7 @@ type fixture struct {
 	replication *replmock.Service
 	siteRepl    *sitemock.Service
 	tiers       *tiermock.Service
+	insights    *insightsmock.Service
 	updates     *updatemock.Service
 	tracer      *tracemock.Service
 	logs        *logsmock.Service
@@ -122,6 +124,7 @@ func newFixture(t *testing.T) *fixture {
 		replication: replmock.NewService(t),
 		siteRepl:    sitemock.NewService(t),
 		tiers:       tiermock.NewService(t),
+		insights:    insightsmock.NewService(t),
 		updates:     updatemock.NewService(t),
 		tracer:      tracemock.NewService(t), logs: logsmock.NewService(t), audit: auditmock.NewService(t), history: metricsmock.NewHistory(t),
 	}
@@ -192,6 +195,8 @@ func newFixture(t *testing.T) *fixture {
 	require.NoError(t, err)
 	tierRoutes, err := admin.NewTierRoutes(admin.TierDeps{Tiers: f.tiers, Authz: f.authz, Enc: enc})
 	require.NoError(t, err)
+	insightsRoutes, err := admin.NewInsightsRoutes(admin.InsightsDeps{Insights: f.insights, Authz: f.authz, Enc: enc})
+	require.NoError(t, err)
 	updateRoutes, err := admin.NewUpdateRoutes(admin.UpdateDeps{Updates: f.updates, Authz: f.authz, Enc: enc})
 	require.NoError(t, err)
 	accessRuleRoutes, err := admin.NewAccessRuleRoutes(admin.AccessRuleDeps{Rules: f.rules, Authz: f.authz, Enc: enc})
@@ -209,7 +214,7 @@ func newFixture(t *testing.T) *fixture {
 	require.NoError(t, err)
 	f.groups = []admin.Routes{sessionRoutes, infoRoutes, userRoutes, policyRoutes, bucketRoutes, objectRoutes, shareRoutes, configRoutes, clusterRoutes,
 		lifecycleRoutes, notificationRoutes, corsRoutes, mediaRoutes, kmsRoutes, accessRuleRoutes, distributionRoutes, certificateRoutes, cacheRoutes,
-		diagnosticsRoutes, observabilityRoutes, replicationRoutes, siteRoutes, tierRoutes, updateRoutes}
+		diagnosticsRoutes, observabilityRoutes, replicationRoutes, siteRoutes, tierRoutes, insightsRoutes, updateRoutes}
 
 	r := chi.NewRouter()
 	api, err := admin.NewAPI(admin.APIDeps{Enc: enc, Auth: authn}, f.groups...)

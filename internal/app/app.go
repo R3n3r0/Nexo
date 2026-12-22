@@ -42,6 +42,7 @@ import (
 	"github.com/r3n3r0/nexo/internal/service/iam"
 	"github.com/r3n3r0/nexo/internal/service/idp"
 	"github.com/r3n3r0/nexo/internal/service/ilm"
+	"github.com/r3n3r0/nexo/internal/service/insights"
 	"github.com/r3n3r0/nexo/internal/service/kms"
 	"github.com/r3n3r0/nexo/internal/service/lock"
 	"github.com/r3n3r0/nexo/internal/service/logs"
@@ -53,6 +54,7 @@ import (
 	poolsvc "github.com/r3n3r0/nexo/internal/service/pools"
 	"github.com/r3n3r0/nexo/internal/service/ratelimit"
 	"github.com/r3n3r0/nexo/internal/service/replication"
+	"github.com/r3n3r0/nexo/internal/service/scanner"
 	"github.com/r3n3r0/nexo/internal/service/session"
 	"github.com/r3n3r0/nexo/internal/service/share"
 	"github.com/r3n3r0/nexo/internal/service/siterepl"
@@ -815,6 +817,9 @@ type adminDeps struct {
 	obsLogs    logs.Service
 	obsAudit   audit.Service
 	obsHistory metrics.History
+	// insights backs the tiering suggestions and the space forecasts
+	// (D-MON-04); nil answers 501.
+	insights insights.Service
 	// limiter enforces the rate limit of the users of the Admin API
 	// (S-OPS-10; nil: none).
 	limiter ratelimit.Service
@@ -1046,6 +1051,11 @@ func buildAdminAPI(d adminDeps) (httpx.Routes, error) {
 		return nil, err
 	}
 	groups = append(groups, obsRoutes)
+	insightsRoutes, err := adminhttp.NewInsightsRoutes(adminhttp.InsightsDeps{Insights: d.insights, Authz: svc.authz, Enc: d.codec})
+	if err != nil {
+		return nil, err
+	}
+	groups = append(groups, insightsRoutes)
 	apiDeps := adminhttp.APIDeps{Enc: d.codec, Auth: authn}
 	if d.limiter != nil {
 		// The rate limit of the authenticated user (the one of the client
@@ -1366,6 +1376,24 @@ func (a *App) ILM() ilm.Service {
 func (a *App) Tiers() tier.Service {
 	if s := a.services(); s != nil {
 		return s.tiers
+	}
+	return nil
+}
+
+// Insights returns the insights of this node (integration tests flush
+// the counters and sample the history at once); nil when disabled.
+func (a *App) Insights() insights.Service {
+	if s := a.services(); s != nil {
+		return s.insights
+	}
+	return nil
+}
+
+// Scanner returns the background scanner (integration tests run a cycle
+// at once).
+func (a *App) Scanner() scanner.Service {
+	if s := a.services(); s != nil {
+		return s.healing.scanner
 	}
 	return nil
 }
