@@ -155,6 +155,7 @@ Details in [10](10-domains-access-distributions.md).
 | D-MON-01 | Metrics | Charts of requests, errors, latencies, bandwidth, disk usage; time range | P1 |
 | D-MON-02 | Live logs and trace | Stream with filters (node, API, status), pause | P1 |
 | D-MON-03 | Audit | Audit event search | P1 (brought forward, was P2) |
+| D-MON-04 | Insights | Access telemetry per bucket and top-level prefix, tiering suggestions (cold prefixes, transition rules whose data is still read) opened as lifecycle rules the operator saves, linear forecasts of the bucket quotas and of the drive capacity (docs/proposals/insights.md) | P2 |
 | D-CLU-01 | Cluster | Pools, nodes, disks (state, usage, healing), erasure set state | P1 |
 | D-CLU-02 | Healing | Heal start, progress, repaired objects | P1 |
 | D-CLU-03 | Pools | Expansion (instructions), decommission, rebalance | P2 |

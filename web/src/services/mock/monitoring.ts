@@ -4,6 +4,7 @@ import type { ApiError } from '../errors';
 import type { LiveStream, MonitoringService, StreamHandlers, StreamState } from '../interfaces';
 import type {
   AuditEntry,
+  InsightsReport,
   LogEntry,
   LogFilter,
   MetricInfo,
@@ -291,11 +292,111 @@ export function sampleAuditEntries(now: Date): AuditEntry[] {
   ];
 }
 
+const gib = 1024 ** 3;
+
+/**
+ * A sample of the insights: a cold prefix, a transition rule whose data is
+ * still read, the forecasts of the capacity and of a bucket with a quota,
+ * and the activity of the prefixes.
+ */
+export function sampleInsights(now: Date): InsightsReport {
+  const day = 86_400_000;
+  const at = (days: number) => new Date(now.getTime() + days * day).toISOString();
+  return {
+    generatedAt: now.toISOString(),
+    since: at(-62),
+    coldAfterDays: 30,
+    tiers: ['COLD'],
+    suggestions: [
+      {
+        kind: 'transition',
+        bucket: 'media',
+        prefix: 'archive/',
+        size: 48 * gib,
+        objects: 12_400,
+        lastRead: at(-44),
+        watchedSince: at(-62),
+        days: 30,
+      },
+      {
+        kind: 'hot-transition',
+        bucket: 'backups',
+        prefix: 'daily/',
+        size: 120 * gib,
+        objects: 310,
+        reads: 240,
+        readBytes: 18 * gib,
+        ruleId: 'daily-to-cold',
+        storageClass: 'COLD',
+      },
+    ],
+    forecasts: [
+      {
+        kind: 'capacity',
+        current: 6_200 * gib,
+        limit: 8_000 * gib,
+        slopePerDay: 21 * gib,
+        r2: 0.93,
+        points: 30,
+        reachesLimitAt: at(86),
+        confidence: 'high',
+      },
+      {
+        kind: 'bucket',
+        bucket: 'media',
+        current: 410 * gib,
+        limit: 500 * gib,
+        slopePerDay: 4 * gib,
+        r2: 0.71,
+        points: 21,
+        reachesLimitAt: at(23),
+        confidence: 'medium',
+      },
+    ],
+    activity: [
+      {
+        bucket: 'media',
+        prefix: 'albums/',
+        size: 300 * gib,
+        reads: 98_000,
+        readBytes: 410 * gib,
+        writes: 2_100,
+        writeBytes: 9 * gib,
+        lastRead: at(0),
+        lastWrite: at(0),
+      },
+      {
+        bucket: 'backups',
+        prefix: 'daily/',
+        size: 120 * gib,
+        reads: 240,
+        readBytes: 18 * gib,
+        writes: 30,
+        writeBytes: 120 * gib,
+        lastRead: at(-1),
+        lastWrite: at(0),
+      },
+      {
+        bucket: 'media',
+        prefix: 'archive/',
+        size: 48 * gib,
+        reads: 0,
+        readBytes: 0,
+        writes: 0,
+        writeBytes: 0,
+        lastRead: at(-44),
+      },
+    ],
+  };
+}
+
 export interface MockMonitoringOptions {
   /** Emit synthetic trace events and log entries (the demo mode). */
   liveDemo?: boolean;
   /** The audit records of the mock (default: sampleAuditEntries). */
   auditEntries?: AuditEntry[];
+  /** The insights report (default: sampleInsights); null answers 501 (disabled). */
+  insights?: InsightsReport | null;
 }
 
 /** The mock with the controls the tests drive the live streams with. */
@@ -342,6 +443,7 @@ export function createMockMonitoringService(
   const logs = new Set<Subscriber<LogEntry, LogFilter>>();
   const history: LogEntry[] = [];
   const audit = options.auditEntries ?? sampleAuditEntries(ctx.now());
+  const insights = options.insights === undefined ? sampleInsights(ctx.now()) : options.insights;
 
   const refuse = <T>(action: string, handlers: StreamHandlers<T>): LiveStream | undefined => {
     if (deps.allowed(action)) return undefined;
@@ -493,6 +595,16 @@ export function createMockMonitoringService(
         .sort((a, b) => Date.parse(b.time) - Date.parse(a.time))
         .slice(0, limit);
       return clone(out);
+    },
+    async insights() {
+      await ctx.delay();
+      if (!deps.allowed('admin:DataUsageInfo')) {
+        throw problem(403, 'access_denied', 'no policy allows admin:DataUsageInfo');
+      }
+      if (insights === null) {
+        throw problem(501, 'not_implemented', 'endpoint not implemented yet');
+      }
+      return clone(insights);
     },
     emitTrace(event) {
       for (const sub of [...traces]) {

@@ -657,6 +657,14 @@ export type LogEntry = Schemas['LogEntry'];
 export type LogLevel = LogEntry['level'];
 /** A record of the audit log (GET /audit). */
 export type AuditEntry = Schemas['AuditEntry'];
+/** GET /insights (D-MON-04): the tiering suggestions, the space forecasts and the activity of the prefixes. */
+export type InsightsReport = Schemas['InsightsReport'];
+/** A cold prefix to transition, or a transition rule whose data is still read. */
+export type InsightSuggestion = Schemas['InsightSuggestion'];
+/** The linear trend of the raw capacity or of the size of a bucket. */
+export type InsightForecast = Schemas['InsightForecast'];
+/** The use of a top-level prefix over the last days, summed over the nodes. */
+export type InsightActivity = Schemas['InsightActivity'];
 /** The TLS of the listeners of the node that answers GET /info. */
 export type TlsInfo = Schemas['TlsInfo'];
 /** A certificate of the listeners (never its key). */

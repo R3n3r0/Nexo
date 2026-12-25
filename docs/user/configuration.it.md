@@ -69,6 +69,7 @@ Dettagli in [TLS e certificati](security/tls.md).
 | `NEXO_METADATA_LOG` | `--metadata-log` | `false` | Tiene i metadati degli oggetti in un log segmentato con group commit su ogni disco (scritture piccole più veloci); i dischi vengono convertiti all'avvio, e riconvertiti quando lo disattivi. Vedi [Log dei metadati](operations/metadata-log.md) |
 | `NEXO_STORAGE_CLASS_STANDARD` | `--storage-class-standard` | automatico | Parità della classe `STANDARD` come `EC:n` (SNMD e cluster) |
 | `NEXO_STORAGE_CLASS_RRS` | `--storage-class-rrs` | `EC:1` | Parità della classe `REDUCED_REDUNDANCY` (al più quella di `STANDARD`) |
+| `NEXO_INSIGHTS` | `--insights` | `true` | Conta letture e scritture per bucket e prefisso di primo livello e tiene lo storico giornaliero dell'uso, per i suggerimenti di tiering e le previsioni di spazio della console. Vedi [Tier remoti](tiering.md#quali-dati-spostare-gli-insights) |
 
 ### Accessi e distribuzioni
 

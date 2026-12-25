@@ -78,6 +78,7 @@ decodes them exactly once.
 | GET (SSE) | `/trace?node=&type=&api=&bucket=&status=&errors=&threshold=` · `/logs?node=&level=&last=` | Live stream (`text/event-stream`) from all the nodes: `trace`/`log` events, `dropped` when the client loses events, heartbeat; redacted queries, no headers or bodies (`admin:ServerTrace`, `admin:ConsoleLog`; see [07 §7.4](07-security-operations.md)) |
 | GET | `/audit?node=&api=&bucket=&user=&type=&status=&errors=&since=&until=&requestId=&limit=` | Search of the recent audit records of all the nodes, newest first (`admin:ConsoleLog`) |
 | GET | `/metrics` · `/metrics/query?metric=&range=&step=&end=&node=` | Chart series (in-memory ring buffer: one point every 10 s for 24 h) per node and aggregated over the cluster; `admin:Prometheus` **or** `admin:ServerInfo` |
+| GET | `/insights` | Tiering suggestions (cold prefixes, transition rules whose data is still read), linear forecasts of the bucket quotas and of the drive capacity, activity of the prefixes ([proposal](proposals/insights.md)); `admin:DataUsageInfo`; 501 with `NEXO_INSIGHTS=false` |
 | GET | `/me/permissions` | Effective permissions (for the conditional UI) |
 | POST | `/service/{restart,stop}` | Service control (the restart happens in-process; `SIGHUP` reloads only the TLS certificates) |
 | GET | `/profile?type=cpu\|heap\|goroutine\|mutex\|block&seconds=` | pprof profile of the answering node (`admin:Profiling`: root, `diagnostics` policy), `application/octet-stream`, one at a time per node (409) |

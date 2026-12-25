@@ -565,6 +565,29 @@ paths:
         "404": { $ref: "#/components/responses/Problem" }
         default: { $ref: "#/components/responses/Problem" }
 
+  /insights:
+    get:
+      tags: [monitoring]
+      operationId: getInsights
+      summary: Tiering suggestions and space forecasts
+      description: |
+        The report of the insights (D-MON-04): the large top-level prefixes nobody
+        read for `coldAfterDays` days that no transition rule covers (`transition`),
+        the transition rules whose transitioned versions were read at least 100
+        times over the last week (`hot-transition`), and the linear forecasts of
+        the raw capacity of the drives and of the size of the buckets toward their
+        quota. Computed at most once a minute. 501 when the insights are disabled
+        (NEXO_INSIGHTS=false).
+      x-nexo-actions: ["admin:DataUsageInfo"]
+      responses:
+        "200":
+          description: The report.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InsightsReport" }
+        "501": { $ref: "#/components/responses/Problem" }
+        default: { $ref: "#/components/responses/Problem" }
+
   /buckets:
     get:
       tags: [buckets]
@@ -5847,6 +5870,94 @@ components:
         cluster:
           type: array
           items: { $ref: "#/components/schemas/MetricPoint" }
+
+    InsightsReport:
+      type: object
+      required: [generatedAt, coldAfterDays, tiers, suggestions, forecasts, activity]
+      properties:
+        generatedAt: { type: string, format: date-time }
+        since:
+          type: string
+          format: date-time
+          description: When the access telemetry started (absent before the first flush).
+        coldAfterDays: { type: integer }
+        tiers:
+          type: array
+          description: The remote tiers a transition may name.
+          items: { type: string }
+        suggestions:
+          type: array
+          items: { $ref: "#/components/schemas/InsightSuggestion" }
+        forecasts:
+          type: array
+          items: { $ref: "#/components/schemas/InsightForecast" }
+        activity:
+          type: array
+          description: The use of every prefix the telemetry saw over the last coldAfterDays days, the most read first (at most 500).
+          items: { $ref: "#/components/schemas/InsightActivity" }
+
+    InsightActivity:
+      type: object
+      required: [bucket, prefix, size, reads, readBytes, writes, writeBytes]
+      properties:
+        bucket: { type: string }
+        prefix:
+          type: string
+          description: The top-level prefix ("" for the root, "*" for the prefixes beyond the 64 tracked per bucket).
+        size: { type: integer, format: int64 }
+        reads: { type: integer, format: int64 }
+        readBytes: { type: integer, format: int64 }
+        writes: { type: integer, format: int64 }
+        writeBytes: { type: integer, format: int64 }
+        lastRead: { type: string, format: date-time }
+        lastWrite: { type: string, format: date-time }
+
+    InsightSuggestion:
+      type: object
+      required: [kind, bucket, prefix, size, objects]
+      properties:
+        kind: { type: string, enum: [transition, hot-transition] }
+        bucket: { type: string }
+        prefix:
+          type: string
+          description: The top-level prefix of a transition, the prefix filter of the rule of a hot transition.
+        size: { type: integer, format: int64 }
+        objects: { type: integer, format: int64 }
+        lastRead:
+          type: string
+          format: date-time
+          description: The last read seen (absent when none since watchedSince).
+        watchedSince: { type: string, format: date-time }
+        reads:
+          type: integer
+          format: int64
+          description: Reads of transitioned versions over the last 7 days (hot transition).
+        readBytes: { type: integer, format: int64 }
+        ruleId: { type: string }
+        storageClass: { type: string }
+        days:
+          type: integer
+          description: The age of the transition proposed.
+
+    InsightForecast:
+      type: object
+      required: [kind, current, slopePerDay, r2, points, confidence]
+      properties:
+        kind: { type: string, enum: [bucket, capacity] }
+        bucket: { type: string }
+        current: { type: integer, format: int64 }
+        limit:
+          type: integer
+          format: int64
+          description: The quota of the bucket or the raw capacity (absent when none).
+        slopePerDay: { type: number, description: Growth in bytes per day. }
+        r2: { type: number, description: Coefficient of determination of the fit. }
+        points: { type: integer }
+        reachesLimitAt:
+          type: string
+          format: date-time
+          description: When the trend reaches the limit (absent when not within a year).
+        confidence: { type: string, enum: [high, medium, low] }
 
     Bucket:
       type: object

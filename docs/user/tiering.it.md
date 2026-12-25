@@ -46,6 +46,28 @@ Lo scanner applica le regole in background; `nexoctl ilm apply local/app` le app
 Quando sono dovute sia una scadenza sia una transizione, vince la scadenza. Le versioni salvate inline (oggetti
 piccoli, 128 KiB di default) e quelle vuote restano sui dischi.
 
+## Quali dati spostare: gli insights
+
+Nexo conta le letture e le scritture delle API per bucket e prefisso di primo livello (S3, distribuzioni,
+console, player video), e il leader registra ogni giorno la dimensione dei bucket e lo spazio dei dischi. La
+pagina **Monitoraggio → Insights** trasforma quello che ha imparato in suggerimenti, e da sola non cambia nulla:
+
+- **Dati freddi**: un prefisso di almeno 1 GiB che nessuno legge da 30 giorni, osservato almeno altrettanto e
+  non coperto da una regola di transizione. **Crea la regola** apre l'editor del lifecycle del bucket con una
+  transizione dopo 30 giorni verso il tuo primo tier; la controlli e la salvi tu. La radice di un bucket e i
+  bucket con Object Lock non vengono mai suggeriti.
+- **Dati ancora letti**: una regola di transizione le cui versioni già spostate sono state lette almeno 100
+  volte nell'ultima settimana. Ognuna di queste letture torna dal tier: valuta un ritardo più lungo o un
+  prefisso più ristretto.
+- **Previsioni**: la crescita di ogni bucket negli ultimi 30 giorni, il giorno in cui raggiunge la sua quota e
+  quello in cui i dischi si riempiono, ognuna con la qualità della stima (per un andamento servono 7 giorni di
+  storico).
+- **Attività**: letture e scritture di ogni prefisso negli ultimi 30 giorni.
+
+I suggerimenti partono dopo 30 giorni di osservazione del deployment. I contatori restano dentro il deployment
+(solo nomi dei bucket e prefissi di primo livello, mai le chiavi degli oggetti), nei documenti di sistema. Il
+report richiede `admin:DataUsageInfo` (`GET /api/v1/insights`); `NEXO_INSIGHTS=false` disattiva gli insights.
+
 ## Come vengono protetti i dati
 
 - I byte salvati della versione (cifrati e compressi come sui dischi: il tier non vede mai in chiaro un oggetto

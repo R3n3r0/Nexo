@@ -194,6 +194,8 @@ func suite() []suiteTest {
 		{name: "TestLiveTrace", fn: TestLiveTrace},
 		{name: "TestAuditLog", fn: TestAuditLog},
 		{name: "TestClusterMetrics", fn: TestClusterMetrics},
+		{name: "TestInsights", fn: TestInsights},
+		{name: "TestInsightsDisabled", fn: TestInsightsDisabled},
 		{name: "TestConsoleVideoStreaming", fn: TestConsoleVideoStreaming},
 		{name: "TestVideoStreamShare", fn: TestVideoStreamShare},
 		{name: "TestImageVariants", fn: TestImageVariants},
