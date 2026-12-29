@@ -45,6 +45,27 @@ the rules in the background; `nexoctl ilm apply local/app` applies them at once.
 When an expiration and a transition are both due, the expiration wins. The versions stored inline (small
 objects, 128 KiB by default) and the empty ones stay on the drives.
 
+## Which data to move: the insights
+
+Nexo counts the reads and the writes of the APIs per bucket and top-level prefix (S3, distributions, the
+console, the video player), and the leader records every day the size of the buckets and the space of the
+drives. The **Monitoring → Insights** page turns what it learned into suggestions, and changes nothing by
+itself:
+
+- **Cold data**: a prefix of at least 1 GiB that nobody read for 30 days, watched for at least as long and
+  not covered by a transition rule. **Create the rule** opens the lifecycle editor of the bucket with a
+  transition after 30 days to your first tier; you review it and save it. The root of a bucket and the
+  buckets with Object Lock are never suggested.
+- **Data still read**: a transition rule whose transitioned versions were read at least 100 times over the
+  last week. Every such read comes back from the tier: consider a longer delay or a narrower prefix.
+- **Forecasts**: the growth of every bucket over the last 30 days, the day it reaches its quota, and the day
+  the drives fill up, each with the quality of the fit (a trend needs 7 days of history).
+- **Activity**: the reads and the writes of every prefix over the last 30 days.
+
+The suggestions start once Nexo has watched the deployment for 30 days. The counters stay inside the
+deployment (bucket names and top-level prefixes only, never object keys), in the system documents. The report
+needs `admin:DataUsageInfo` (`GET /api/v1/insights`); `NEXO_INSIGHTS=false` turns the insights off.
+
 ## How the data is kept safe
 
 - The stored bytes of the version (encrypted and compressed as on the drives: the tier never sees plaintext

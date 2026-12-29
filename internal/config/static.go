@@ -78,6 +78,11 @@ type Static struct {
 	// their flushes. Enabling it converts the drives at start; disabling it
 	// converts them back.
 	MetadataLog bool `json:"metadataLog,omitempty"`
+	// InsightsOff disables the insights (NEXO_INSIGHTS=false,
+	// --insights=false): the access telemetry of the APIs and the usage
+	// history behind the tiering suggestions and the space forecasts of
+	// the console (docs/proposals/insights.md). On by default.
+	InsightsOff bool `json:"insightsOff,omitempty"`
 	// TLSMinVersion is the oldest TLS version the listeners accept:
 	// TLSVersion12 (default) or TLSVersion13 (tls.go).
 	TLSMinVersion string `json:"tlsMinVersion,omitempty"`

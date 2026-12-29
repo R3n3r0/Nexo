@@ -395,6 +395,10 @@ type AdminClient interface {
 	AddTier(ctx context.Context, in TierInput) (*Tier, error)
 	EditTier(ctx context.Context, name string, in TierInput) (*Tier, error)
 	RemoveTier(ctx context.Context, name string) error
+
+	// Insights returns the tiering suggestions and the space forecasts
+	// (D-MON-04, admin:DataUsageInfo).
+	Insights(ctx context.Context) (*InsightsReport, error)
 }
 
 // DefaultRegion is the signing region when Config.Region is empty.

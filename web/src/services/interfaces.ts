@@ -59,6 +59,7 @@ import type {
   AttachPolicyInput,
   AuditEntry,
   AuditQuery,
+  InsightsReport,
   LogEntry,
   LogFilter,
   MetricInfo,
@@ -877,6 +878,8 @@ export interface MonitoringService {
   logs(filter: LogFilter, handlers: StreamHandlers<LogEntry>): LiveStream;
   /** Searches the recent audit records (GET /audit), newest first. */
   audit(query: AuditQuery): Promise<AuditEntry[]>;
+  /** The tiering suggestions and the space forecasts (GET /insights, D-MON-04). */
+  insights(): Promise<InsightsReport>;
 }
 
 export type Unsubscribe = () => void;

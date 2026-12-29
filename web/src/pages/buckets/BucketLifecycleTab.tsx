@@ -17,9 +17,9 @@ import {
 import { notifications } from '@mantine/notifications';
 import { IconEdit, IconPlayerPlay, IconPlus, IconTrash } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useParams } from 'react-router';
+import { useLocation, useNavigate, useParams } from 'react-router';
 
 import { StorageActions, usePermissions } from '@/auth/usePermissions';
 import { CodeEditor } from '@/components/code/CodeEditor';
@@ -225,6 +225,19 @@ export function BucketLifecycleTab() {
   const [view, setView] = useState<View>('rules');
   // The rule in the editor: its index, or -1 for a new rule.
   const [editing, setEditing] = useState<number | null>(null);
+  // A new rule filled in by another page (a suggestion of the insights),
+  // opened in the editor once and saved only by the user.
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [draft, setDraft] = useState<LifecycleRule | null>(null);
+  const incoming = (location.state as { lifecycleDraft?: LifecycleRule } | null)?.lifecycleDraft;
+  useEffect(() => {
+    if (incoming === undefined) return;
+    setDraft(incoming);
+    setEditing(-1);
+    // Consumed: a reload or a back navigation does not open it again.
+    void navigate(location.pathname, { replace: true, state: null });
+  }, [incoming, location.pathname, navigate]);
   const [deleting, setDeleting] = useState<number | null>(null);
   const [applying, setApplying] = useState(false);
   const key = storageKeys.bucketSetting(bucket, 'lifecycle');
@@ -242,6 +255,7 @@ export function BucketLifecycleTab() {
     onSuccess: (stored) => {
       queryClient.setQueryData(key, stored);
       setEditing(null);
+      setDraft(null);
       setDeleting(null);
       notifications.show({ color: 'green', message: t('lifecycle.saved') });
     },
@@ -326,6 +340,7 @@ export function BucketLifecycleTab() {
                   disabled={disabled || query.isPending}
                   onClick={() => {
                     save.reset();
+                    setDraft(null);
                     setEditing(-1);
                   }}
                 >
@@ -480,7 +495,7 @@ export function BucketLifecycleTab() {
 
       <LifecycleRuleEditor
         opened={editing !== null}
-        rule={editing === null || editing < 0 ? null : (rules[editing] ?? null)}
+        rule={editing === null ? null : editing < 0 ? draft : (rules[editing] ?? null)}
         otherIds={rules
           .filter((_, i) => i !== editing)
           .map((r) => r.id ?? '')
@@ -494,6 +509,7 @@ export function BucketLifecycleTab() {
         }}
         onClose={() => {
           setEditing(null);
+          setDraft(null);
           save.reset();
         }}
       />

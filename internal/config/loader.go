@@ -49,6 +49,7 @@ const (
 	EnvSSECAllowInsecure  = "NEXO_SSEC_ALLOW_INSECURE"
 	EnvAuditLog           = "NEXO_AUDIT_LOG"
 	EnvMetadataLog        = "NEXO_METADATA_LOG"
+	EnvInsights           = "NEXO_INSIGHTS"
 	// FileSuffix is appended to a variable name to read its value from a file.
 	FileSuffix = "_FILE"
 )
@@ -71,6 +72,7 @@ const (
 	FlagTLSInternodeVerify = "tls-internode-verify"
 	FlagAuditLog           = "audit-log"
 	FlagMetadataLog        = "metadata-log"
+	FlagInsights           = "insights"
 )
 
 // BindFlags defines the server flags on fs. Root credentials have no flag
@@ -92,6 +94,7 @@ func BindFlags(fs *pflag.FlagSet) {
 	fs.String(FlagStorageClassRRS, "", "parity of the REDUCED_REDUNDANCY storage class as EC:n (erasure-coded modes)")
 	fs.Bool(FlagTLSInternodeVerify, false, "mutual TLS between the nodes: the internode calls need a client certificate verified with the CAs of --certs-dir (https endpoints)")
 	fs.Bool(FlagAuditLog, false, "write every audit record (one per request) to the server log; the debug level logs them anyway")
+	fs.Bool(FlagInsights, true, "learn which data is read and how the used space grows, for the tiering suggestions and the space forecasts of the console")
 	fs.Bool(FlagMetadataLog, false, "keep the object metadata of the drives in a segmented log with group commit (faster small writes); the drives are converted at start, and back when disabled")
 	bindAccessFlags(fs)
 	bindDistributionFlags(fs)
@@ -247,6 +250,13 @@ func (l *loader) applyEnv(cfg *Static) error {
 			*dst = b
 		}
 	}
+	if v, ok := l.env(EnvInsights); ok && strings.TrimSpace(v) != "" {
+		b, err := strconv.ParseBool(strings.TrimSpace(v))
+		if err != nil {
+			return fmt.Errorf("%s: %w", EnvInsights, err)
+		}
+		cfg.InsightsOff = !b
+	}
 	if v, ok := l.env(EnvKMSEndpoint); ok {
 		cfg.KMSEndpoints = splitList(v)
 	}
@@ -356,6 +366,13 @@ func applyFlags(cfg *Static, fs *pflag.FlagSet) error {
 			return err
 		}
 		cfg.MetadataLog = v
+	}
+	if fs.Changed(FlagInsights) {
+		v, err := fs.GetBool(FlagInsights)
+		if err != nil {
+			return err
+		}
+		cfg.InsightsOff = !v
 	}
 	if fs.Changed(FlagAuditLog) {
 		v, err := fs.GetBool(FlagAuditLog)

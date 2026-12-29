@@ -27,6 +27,7 @@ import (
 	"github.com/r3n3r0/nexo/internal/service/iam"
 	"github.com/r3n3r0/nexo/internal/service/idp"
 	"github.com/r3n3r0/nexo/internal/service/ilm"
+	"github.com/r3n3r0/nexo/internal/service/insights"
 	"github.com/r3n3r0/nexo/internal/service/media"
 	"github.com/r3n3r0/nexo/internal/service/metrics"
 	"github.com/r3n3r0/nexo/internal/service/object"
@@ -90,6 +91,9 @@ type services struct {
 	// obs runs the audit targets and the logger configuration
 	// (observability.go).
 	obs lifecycle.Runner
+	// insights flushes the access telemetry and samples the usage
+	// history (nil when disabled).
+	insights insights.Service
 }
 
 // composeDeps are the inputs of compose.
@@ -355,6 +359,18 @@ func compose(ctx context.Context, d composeDeps) (*services, error) {
 	if objects, err = quota.New(quota.Deps{Objects: objects, Buckets: stores.buckets, Usage: usage, Clock: d.clock, Logger: logger.With("component", "quota")}, quotaOpts...); err != nil {
 		return nil, fmt.Errorf("quota: %w", err)
 	}
+	// The insights (docs/proposals/insights.md) count the reads and the
+	// writes of the APIs per bucket and top-level prefix, with the quota:
+	// the scanner, the healing and the lifecycle keep the bare layer and
+	// are not mistaken for use. The cache of the distributions reads its
+	// origin without them and is decorated on its own, so that a read is
+	// counted once whether the cache serves it or not.
+	insightsSvc, err := newInsights(d, stores, healing.scanner, lifecycle, tiers)
+	if err != nil {
+		return nil, fmt.Errorf("insights: %w", err)
+	}
+	origin := objects
+	objects = insights.WrapObjects(objects, insightsRecorder(insightsSvc))
 
 	// Identities, policies and buckets. IAM is the source of truth of the
 	// policy attachments; the policy engine resolves bucket policies from
@@ -398,16 +414,17 @@ func compose(ctx context.Context, d composeDeps) (*services, error) {
 	// The cache of the distributions (docs/11, cache.go) serves the object
 	// reads of their requests: the S3 object routes and the website engine
 	// read through it.
-	cacheSvc, err := newCache(cacheDeps{cfg: cfg, f: f, docs: stores.docs, objects: objects, dist: distStack, matcher: access.matcher,
+	cacheSvc, err := newCache(cacheDeps{cfg: cfg, f: f, docs: stores.docs, objects: origin, dist: distStack, matcher: access.matcher,
 		registry: registry, clock: d.clock, logger: logger})
 	if err != nil {
 		return nil, fmt.Errorf("cache: %w", err)
 	}
 	hook.set(cacheSvc)
-	cachedObjects, err := cache.NewObjects(cache.ObjectsDeps{Objects: objects, Cache: cacheSvc})
+	cachedObjects, err := cache.NewObjects(cache.ObjectsDeps{Objects: origin, Cache: cacheSvc})
 	if err != nil {
 		return nil, err
 	}
+	cachedObjects = insights.WrapObjects(cachedObjects, insightsRecorder(insightsSvc))
 
 	// Authentication, share links and console sessions.
 	authDeps := auth.Deps{Creds: identities, Clock: d.clock, Logger: logger}
@@ -612,7 +629,7 @@ func compose(ctx context.Context, d composeDeps) (*services, error) {
 		consoleURL: cfg.BrowserRedirectURL, lifecycle: lifecycle, events: events, kms: keys, mediaJobs: mediaJobs,
 		accessRules: accessRules, dist: distStack, acmeDirectory: cfg.ACMEDirectory, acmeChallenge: cfg.ACMEChallenge,
 		cache: cacheSvc, replication: replicationSvc, siteReplication: siteReplSvc, tiers: tierSvc, updates: updateSvc, diagnostics: newDiagnostics(f, objects, buckets, logger),
-		obsTrace: f.obs.trace, obsLogs: obsSvc.logs, obsAudit: auditor, obsHistory: f.obs.history,
+		obsTrace: f.obs.trace, obsLogs: obsSvc.logs, obsAudit: auditor, obsHistory: f.obs.history, insights: insightsSvc,
 	})
 	if err != nil {
 		return nil, err
@@ -654,6 +671,7 @@ func compose(ctx context.Context, d composeDeps) (*services, error) {
 		healing:      healing,
 		unsubscribe:  unsubscribe,
 		obs:          obsSvc.runner,
+		insights:     insightsSvc,
 	}, nil
 }
 
@@ -664,7 +682,11 @@ func (s *services) runners() lifecycle.Runner {
 	healing := s.healing.runner()
 	// The observability first: the audit targets receive the entries of
 	// the first requests, the logger configuration applies.
-	return runners(s.obs, lifecycle.Funcs{
+	var insightsRunner lifecycle.Runner = lifecycle.Funcs{}
+	if s.insights != nil {
+		insightsRunner = s.insights
+	}
+	return runners(s.obs, insightsRunner, lifecycle.Funcs{
 		OnStart: func(ctx context.Context) error {
 			if err := s.events.Start(ctx); err != nil {
 				return err

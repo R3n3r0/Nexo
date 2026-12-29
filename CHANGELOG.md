@@ -561,6 +561,20 @@ published: the baseline of the upgrade tests is the M7 commit (`f70cc7a`, built 
   `tls.challenge: dns-01` with an existing `tls.dnsProvider` (before, the wildcard was silently left out of the
   certificate); the distributions already stored keep working unchanged until their next edit.
 
+### Insights (D-MON-04)
+- The deployment learns its habits with simple statistics and turns them into suggestions the operator approves
+  ([proposal](docs/proposals/insights.md)). A decorator of the object layer counts the reads and writes of the
+  APIs per bucket and top-level prefix and per day (the reads of transitioned versions apart); every node flushes
+  its counters to its own system document every 15 minutes, and the leader records every day the size of the
+  buckets and the raw capacity of the drives.
+- **Monitoring → Insights** in the console and `GET /api/v1/insights` (`admin:DataUsageInfo`, `Insights` of the Go
+  client): the large prefixes nobody read for 30 days that no transition rule covers (**Create the rule** opens
+  the lifecycle editor of the bucket prefilled, nothing is saved by itself), the transition rules whose data is
+  still read, the linear forecasts of the bucket quotas and of the drive capacity with the quality of the fit,
+  and the activity of the prefixes.
+- On by default, `NEXO_INSIGHTS=false` (`--insights=false`) turns it off. Object keys never leave the node; the
+  scanner, the healing and the lifecycle are not counted as use.
+
 ### Upgrading
 - The on-disk formats are unchanged from `v0.7.0` (`format.json` v1, `xl.meta` 1.x): upgrade and downgrade
   verified in SNMD and with a rolling upgrade of a 4-node cluster under load (`make test-upgrade`,

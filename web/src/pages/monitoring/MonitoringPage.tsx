@@ -1,5 +1,11 @@
 import { Alert, Button, Group, Skeleton, Stack } from '@mantine/core';
-import { IconChartLine, IconFileText, IconListSearch, IconTimeline } from '@tabler/icons-react';
+import {
+  IconBulb,
+  IconChartLine,
+  IconFileText,
+  IconListSearch,
+  IconTimeline,
+} from '@tabler/icons-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, Navigate, useParams } from 'react-router';
@@ -8,16 +14,18 @@ import { MonitoringActions, usePermissions, type PermissionCheck } from '@/auth/
 import { PageHeader } from '@/components/iam/common';
 
 import { AuditTab } from './AuditTab';
+import { InsightsTab } from './InsightsTab';
 import { LogsTab } from './LogsTab';
 import { MetricsTab } from './MetricsTab';
 import { TraceTab } from './TraceTab';
 
 /** The sections of the monitoring page, in their order. */
-const monitoringTabs = ['metrics', 'trace', 'logs', 'audit'] as const;
+const monitoringTabs = ['metrics', 'insights', 'trace', 'logs', 'audit'] as const;
 type MonitoringTab = (typeof monitoringTabs)[number];
 
 const icons: Record<MonitoringTab, ReactNode> = {
   metrics: <IconChartLine size={16} />,
+  insights: <IconBulb size={16} />,
   trace: <IconTimeline size={16} />,
   logs: <IconFileText size={16} />,
   audit: <IconListSearch size={16} />,
@@ -25,14 +33,17 @@ const icons: Record<MonitoringTab, ReactNode> = {
 
 /**
  * The sections a user may open: the charts with admin:Prometheus or
- * admin:ServerInfo, the trace with admin:ServerTrace, the logs and the
- * audit log with admin:ConsoleLog (the authorization of the Admin API).
+ * admin:ServerInfo, the insights with admin:DataUsageInfo, the trace with
+ * admin:ServerTrace, the logs and the audit log with admin:ConsoleLog (the
+ * authorization of the Admin API).
  */
 function visibleTabs(perms: Pick<PermissionCheck, 'can'>): MonitoringTab[] {
   return monitoringTabs.filter((tab) => {
     switch (tab) {
       case 'metrics':
         return perms.can(MonitoringActions.prometheus) || perms.can(MonitoringActions.serverInfo);
+      case 'insights':
+        return perms.can(MonitoringActions.dataUsage);
       case 'trace':
         return perms.can(MonitoringActions.trace);
       default:
@@ -66,8 +77,8 @@ function Header({ active, tabs }: { active: MonitoringTab | undefined; tabs: Mon
 }
 
 /**
- * Monitoring (D-MON-01..03): the charts of the metrics, the live trace of
- * the requests, the live logs and the search of the audit log, each a
+ * Monitoring (D-MON-01..04): the charts of the metrics, the insights
+ * (suggestions and forecasts), the live trace of the requests, the live logs and the search of the audit log, each a
  * section shown only to the users allowed to read it (D-UX-02).
  */
 export function MonitoringPage() {
@@ -115,6 +126,8 @@ export function MonitoringPage() {
       <Header active={active} tabs={tabs} />
       {active === 'metrics' ? (
         <MetricsTab />
+      ) : active === 'insights' ? (
+        <InsightsTab />
       ) : active === 'trace' ? (
         <TraceTab />
       ) : active === 'logs' ? (

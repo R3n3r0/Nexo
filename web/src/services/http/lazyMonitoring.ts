@@ -56,6 +56,9 @@ export function createLazyHttpMonitoringService(
     async audit(query) {
       return (await load()).audit(query);
     },
+    async insights() {
+      return (await load()).insights();
+    },
     trace(filter, handlers) {
       return stream(
         (service) => service.trace(filter, handlers),

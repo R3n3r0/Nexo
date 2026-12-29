@@ -187,6 +187,11 @@ export { sampleDistributions } from './distributions';
 export { sampleAccessKeys, sampleGroups, samplePolicies, sampleUsers } from './iam';
 export { maxExpirySeconds, sampleShares } from './shares';
 export { sampleClusterInfo, sampleServerInfo } from './info';
-export { sampleAuditEntries, sampleMetrics, type MockMonitoringService } from './monitoring';
+export {
+  sampleAuditEntries,
+  sampleInsights,
+  sampleMetrics,
+  type MockMonitoringService,
+} from './monitoring';
 export { sampleNotifyTargets, sampleObjects, type MockObjectSeed } from './storage';
 export type { MockSessionService } from './session';

@@ -2,6 +2,7 @@ import type { MonitoringService } from '../interfaces';
 import type {
   AuditEntry,
   AuditQuery,
+  InsightsReport,
   LogFilter,
   MetricInfo,
   MetricSeries,
@@ -113,6 +114,9 @@ export function createHttpMonitoringService(
         query: auditQuery(query),
       });
       return body.items;
+    },
+    insights() {
+      return client.request<InsightsReport>('/insights');
     },
   };
 }
