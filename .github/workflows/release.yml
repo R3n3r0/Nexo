@@ -260,9 +260,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Linux pinned: the archive of ubuntu26.04 (ubuntu-latest) has no
+        # qemu-user-static.
         include:
-          - {os: ubuntu-latest, platform: linux_amd64}
-          - {os: ubuntu-latest, platform: linux_arm64, runner: qemu-aarch64-static}
+          - {os: ubuntu-24.04, platform: linux_amd64}
+          - {os: ubuntu-24.04, platform: linux_arm64, runner: qemu-aarch64-static}
           - {os: macos-latest, platform: darwin_arm64}
           - {os: macos-latest, platform: darwin_amd64, runner: arch -x86_64}
           - {os: windows-latest, platform: windows_amd64, quick: "1"}
