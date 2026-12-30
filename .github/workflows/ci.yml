@@ -308,7 +308,9 @@ jobs:
     # Fedora, the Helm chart (lint, template, kubeconform), the systemd unit
     # (verify, security) and the Dockerfiles (hadolint).
     name: Packaging (GoReleaser snapshot, packages, Helm, systemd)
-    runs-on: ubuntu-latest
+    # Pinned: the archive of ubuntu26.04 (ubuntu-latest) has no
+    # qemu-user-static.
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     needs: [web]
     env:
@@ -483,7 +485,8 @@ jobs:
     # TD-E-15 (cluster and healing pages) on 4 bin/nexo processes with a
     # node frozen and resumed.
     name: End-to-end ${{ matrix.project }} (Playwright, Chromium)
-    runs-on: ubuntu-latest
+    # Pinned: Playwright has no Chromium for ubuntu26.04 (ubuntu-latest).
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
       fail-fast: false
@@ -533,7 +536,8 @@ jobs:
     # cluster scenario.
     name: End-to-end cluster-full (Playwright, Chromium, nightly)
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
+    # Pinned: Playwright has no Chromium for ubuntu26.04 (ubuntu-latest).
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
