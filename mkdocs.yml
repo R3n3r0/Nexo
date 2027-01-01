@@ -109,6 +109,9 @@ plugins:
             nexoctl commands: Comandi di nexoctl
             S3 compatibility: Compatibilità S3
 
+extra_css:
+  - stylesheets/landing.css
+
 markdown_extensions:
   - tables
   - attr_list
