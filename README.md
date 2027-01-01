@@ -5,8 +5,9 @@
 <h1 align="center">Nexo</h1>
 
 <p align="center">
-  <b>Self-hosted, S3-compatible object storage in Go, with video streaming and responsive images built in.</b><br>
-  One binary: S3 server, Admin API and web console. From one drive to a multi-node cluster.
+  <b>Own your storage. Serve your media.</b><br>
+  Open-source, self-hosted S3-compatible object storage in Go, with built-in video streaming and responsive images.
+  <br>One binary for the S3 server, Admin API and web console — from one drive to a multi-node cluster.
 </p>
 
 <p align="center">
@@ -19,7 +20,9 @@
 </p>
 
 <p align="center">
-  <a href="#-quick-start"><b>Quick start</b></a> ·
+  <a href="#-quick-start"><b>Try locally</b></a> ·
+  <a href="https://github.com/R3n3r0/Nexo/releases/latest"><b>Download</b></a> ·
+  <a href="https://r3n3r0.github.io/Nexo/migrate-from-minio/"><b>Migrate from MinIO</b></a> ·
   <a href="#-features"><b>Features</b></a> ·
   <a href="#-video-built-in"><b>Video</b></a> ·
   <a href="#%EF%B8%8F-images-in-every-format"><b>Images</b></a> ·
@@ -39,11 +42,11 @@
 - **One binary, no moving parts.** `nexo` is the S3 server, the Admin API and the web console; there is no
   external metadata database. The same binary runs on one drive, on several drives with erasure coding, or as a
   cluster of nodes.
-- **Really S3.** It passes all 451 applicable tests of Ceph's `s3-tests` and the 638 of MinIO's `mint` SDK
-  suites, on one drive, several drives and in a cluster: your SDKs, `aws`, `rclone` and backup tools just work.
+- **Really S3.** The project's reported compatibility runs pass 451 applicable Ceph `s3-tests` and 638 MinIO `mint` SDK tests
+  across the three deployment modes. See the [supported APIs, known differences and test results](docs/user/reference/s3-compatibility.md).
 - **Your videos play the moment they land.** An uploaded MP4 streams as HLS straight away, and a media worker
   can add every quality from 240p to 4K, a poster and seek-bar thumbnails, with no ffmpeg anywhere.
-- **Videos that cannot be downloaded, with no DRM vendor.** For courses and members' areas: encrypted streams,
+- **Video access protection, without a DRM vendor.** For courses and members' areas: encrypted streams,
   playback tokens per viewer, a limit on simultaneous streams, a moving watermark with the viewer's name, and the
   original locked; for more, a Nexo-player-only mode with keys exchanged per session and an invisible forensic
   watermark that names the source of a leaked copy. One switch in the console ([protected videos](#-protected-videos)).
@@ -56,7 +59,7 @@
 **Coming from MinIO?** Follow the [migration guide](https://r3n3r0.github.io/Nexo/migrate-from-minio/) (every
 version, policies and users, verified with `nexoctl diff`). **Choosing a store?** See
 [how Nexo compares](https://r3n3r0.github.io/Nexo/comparison/) with MinIO, SeaweedFS, Garage and Ceph RGW,
-including where another project fits better.
+including where another project fits better. Nexo is a young project; evaluate it with non-critical data, test backup and restore, and verify your workload before migrating production. Nexo does not read MinIO's on-disk format: migrate via the S3 API to separate storage.
 
 ## 🚀 Quick start
 
@@ -67,7 +70,7 @@ including where another project fits better.
 **Docker**
 
 ```bash
-docker run -d --name nexo -p 9000:9000 -p 9001:9001 \
+docker run -d --name nexo -p 127.0.0.1:9000:9000 -p 127.0.0.1:9001:9001 \
   -e NEXO_ROOT_USER=admin \
   -e NEXO_ROOT_PASSWORD=supersecret \
   -v nexo-data:/data paolor/nexo:latest server /data
@@ -80,8 +83,9 @@ docker run -d --name nexo -p 9000:9000 -p 9001:9001 \
 
 ```bash
 export NEXO_ROOT_USER=admin NEXO_ROOT_PASSWORD=supersecret
-nexo server ~/nexo-data
-# several drives: nexo server /mnt/disk{1...4}
+mkdir -p ~/nexo-data
+nexo server --address 127.0.0.1:9000 --console-address 127.0.0.1:9001 ~/nexo-data
+# use dedicated storage paths for multi-drive deployments
 ```
 
 </td>
@@ -93,14 +97,19 @@ Open the console at <http://localhost:9001> (user `admin`, password `supersecret
 ```bash
 nexoctl alias set local http://localhost:9000 admin supersecret
 nexoctl mb local/photos
+printf 'Hello from Nexo!\n' > hello.txt
 nexoctl cp hello.txt local/photos/
 nexoctl share download --expire 2h local/photos/hello.txt     # a revocable link
 ```
 
-Any S3 client works with the endpoint `http://localhost:9000` and the same credentials, for example
+Compatible S3 clients can use the endpoint `http://localhost:9000` and the same credentials, for example
 `aws --endpoint-url http://localhost:9000 s3 ls`. The images are on Docker Hub:
 [`paolor/nexo`](https://hub.docker.com/r/paolor/nexo) (server and CLI) and
 [`paolor/nexoctl`](https://hub.docker.com/r/paolor/nexoctl) (CLI only).
+
+For this local trial, the published Docker ports are loopback-only and the credentials are examples. For real deployments, use a unique strong password, TLS, backups and the [installation guide](docs/user/installation.md).
+
+**Want to see Nexo grow?** Try it, report your use case or a missing feature in [Issues](https://github.com/R3n3r0/Nexo/issues/new/choose), or star the repository to follow its progress. Contributions are [welcome](CONTRIBUTING.md).
 
 ## 🧩 Features
 
@@ -136,7 +145,7 @@ share links, TLS with hot reload, mTLS between nodes, built-in KMS or KES, audit
 MP4 videos stream as HLS packaged on the fly, with revocable stream links and a public player page. The media
 worker adds renditions, posters and thumbnails ([video](#-video-built-in)), and every image in AVIF, WebP,
 JPEG and PNG at every width ([images](#%EF%B8%8F-images-in-every-format)). Paid content plays encrypted and
-cannot be downloaded ([protected videos](#-protected-videos)).
+can be protected against unauthorized downloads ([protected videos](#-protected-videos)).
 
 </td>
 </tr>
@@ -170,7 +179,7 @@ qualities for slow networks (240p to 2160p, offered by the same playlist), a pos
 seek bar. The worker is a separate Go program built on Cisco's OpenH264, **no ffmpeg**, that works through the S3
 API with a least-privilege policy and never loses a job.
 
-Videos that only your users may watch, and nobody may download: see [protected videos](#-protected-videos).
+To restrict who can watch and access the original file, see [protected videos](#-protected-videos).
 
 <p align="center">
   <img src="docs/images/video-pipeline.svg" alt="The video pipeline: an MP4 uploaded to Nexo streams as HLS at once; a media rule sends a job to nexo-media-worker, which writes back renditions, a poster and thumbnails that the playlist then offers" width="960">
@@ -222,8 +231,8 @@ own core, with the same result byte for byte. Details: [video streaming](docs/us
 
 ## 🔒 Protected videos
 
-For course platforms, members' areas and paid content: videos your users can watch but **not download**, with
-**no DRM vendor and no license server**. Everything runs inside Nexo, and you switch it on per bucket from the
+For course platforms, members' areas and paid content: **restrict unauthorized access to original files and deter stream capture**, with
+**no DRM vendor and no license server**. These controls are not commercial DRM and cannot guarantee that an authorized viewer cannot capture or record playback. Everything runs inside Nexo, and you switch it on per bucket from the
 console (bucket → **Media** → *Video protection*) or with `nexoctl media protection set`.
 
 | Threat | What Nexo does |
@@ -233,7 +242,7 @@ console (bucket → **Media** → *Video protection*) or with `nexoctl media pro
 | Reading the keys in the browser | **Advanced mode** (Nexo player only): an ECDH key exchange over a WebSocket, segments encrypted per session (AES-GCM), keys wrapped and kept non-extractable in WebCrypto; standard players and HLS downloaders get nothing |
 | Sharing the link | The link holds a short-lived playback token your application issues per viewer; it expires, it can be revoked per session or per viewer, and keys can be restricted to your site's origin |
 | Sharing the account | At most N simultaneous streams per viewer: a newer stream replaces the oldest one, on every node of a cluster |
-| Recording the screen | Cannot be prevented without commercial DRM: the player draws a **moving watermark** with the viewer's name or email, so a leaked copy names its source |
+| Recording the screen | Cannot be reliably prevented: the player draws a **moving watermark** with the viewer's name or email, so a leaked copy names its source |
 | Cropping the watermark, re-encoding | **Forensic watermark**: every stream carries an invisible code of its token in the picture (A/B variants per segment); `nexoctl media trace` reads it from a leaked copy and names the viewer |
 
 ```js
@@ -387,7 +396,7 @@ taken from a demo deployment with `make screenshots`; drive capacity is shown as
 
 ## ⚡ Performance
 
-Measured on a 4 vCPU Xeon virtual machine, with the method and the machine described in
+Measured on a 4 vCPU Xeon virtual machine with **tmpfs and loopback networking**; these figures measure the software stack, not production disk or network throughput. The method and machine are described in
 [docs/bench](docs/bench/README.md) (`make bench` and `make bench-media` measure your own hardware and save its
 description with the results):
 

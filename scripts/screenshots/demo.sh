@@ -11,6 +11,7 @@
 #
 # Environment:
 #   DEMO_GIF          output file (default docs/images/demo.gif)
+#   DEMO_MP4          optional path to export the same recording as a social-ready MP4 (H.264)
 #   DEMO_GIF_WIDTH    width of the GIF (default 960)
 #   DEMO_GIF_FPS      frames per second of the GIF (default 12)
 #   DEMO_PORT_BASE    first port (default 38200): S3 +0, console +1, web +80, webhook +90
@@ -82,3 +83,12 @@ ffmpeg -v error -y -ss 1.2 -i "$video" -i "$work/palette.png" \
   -lavfi "$filters [x]; [x][1:v] paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle" \
   -loop 0 "$gif"
 du -h "$gif"
+
+if [ -n "${DEMO_MP4:-}" ]; then
+  echo "demo: exporting MP4 to $DEMO_MP4"
+  mkdir -p "$(dirname "$DEMO_MP4")"
+  ffmpeg -v error -y -ss 1.2 -i "$video" \
+    -vf "fps=24,scale=1280:-2:flags=lanczos" -an -c:v libx264 -preset medium -crf 20 \
+    -pix_fmt yuv420p -movflags +faststart "$DEMO_MP4"
+  du -h "$DEMO_MP4"
+fi

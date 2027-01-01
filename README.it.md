@@ -5,7 +5,8 @@
 <h1 align="center">Nexo</h1>
 
 <p align="center">
-  <b>Object storage self-hosted compatibile S3, scritto in Go, con lo streaming video e le immagini responsive inclusi.</b><br>
+  <b>I tuoi dati. I tuoi contenuti.</b><br>
+  Object storage open source self-hosted compatibile S3, scritto in Go, con streaming video e immagini responsive integrati.<br>
   Un solo binario: server S3, Admin API e console web. Da un disco a un cluster multi-nodo.
 </p>
 
@@ -19,7 +20,9 @@
 </p>
 
 <p align="center">
-  <a href="#-avvio-rapido"><b>Avvio rapido</b></a> ·
+  <a href="#-avvio-rapido"><b>Provalo in locale</b></a> ·
+  <a href="https://github.com/R3n3r0/Nexo/releases/latest"><b>Download</b></a> ·
+  <a href="https://r3n3r0.github.io/Nexo/it/migrate-from-minio/"><b>Migra da MinIO</b></a> ·
   <a href="#-funzionalità"><b>Funzionalità</b></a> ·
   <a href="#-video-integrato"><b>Video</b></a> ·
   <a href="#%EF%B8%8F-immagini-in-ogni-formato"><b>Immagini</b></a> ·
@@ -39,11 +42,11 @@
 - **Un solo binario, niente pezzi esterni.** `nexo` è il server S3, l'Admin API e la console web; non c'è un
   database di metadati esterno. Lo stesso binario gira su un disco, su più dischi con erasure coding o come
   cluster di nodi.
-- **S3 davvero.** Supera tutti i 451 test applicabili di `s3-tests` di Ceph e i 638 delle suite SDK `mint` di
-  MinIO, su un disco, più dischi e in cluster: SDK, `aws`, `rclone` e gli strumenti di backup funzionano e basta.
+- **S3 davvero.** I test di compatibilità dichiarati dal progetto superano 451 test applicabili di `s3-tests` di Ceph
+  e 638 test SDK `mint` di MinIO nelle tre modalità. Consulta [API supportate, differenze note e risultati dei test](docs/user/reference/s3-compatibility.it.md).
 - **I tuoi video si vedono appena arrivano.** Un MP4 caricato va subito in streaming HLS, e un media worker può
   aggiungere ogni qualità da 240p a 4K, un poster e le miniature della barra di avanzamento, senza ffmpeg.
-- **Video che non si scaricano, senza fornitori di DRM.** Per corsi e aree riservate: flussi cifrati, token di
+- **Protezione dell'accesso ai video, senza fornitori di DRM.** Per corsi e aree riservate: flussi cifrati, token di
   riproduzione per spettatore, un limite di flussi simultanei, una filigrana mobile con il nome dello spettatore e
   l'originale bloccato; in più, una modalità solo player di Nexo con chiavi scambiate per sessione e una filigrana
   forense invisibile che indica la fonte di una copia diffusa. Un interruttore nella console
@@ -57,7 +60,7 @@
 **Arrivi da MinIO?** Segui la [guida alla migrazione](https://r3n3r0.github.io/Nexo/it/migrate-from-minio/) (ogni
 versione, policy e utenti, verificata con `nexoctl diff`). **Stai scegliendo uno storage?** Vedi il
 [confronto](https://r3n3r0.github.io/Nexo/it/comparison/) con MinIO, SeaweedFS, Garage e Ceph RGW, compreso quando
-è meglio un altro progetto.
+è meglio un altro progetto. Nexo è un progetto giovane: provalo con dati non critici, verifica backup e ripristino e testa il tuo carico prima di migrare in produzione. Nexo non legge il formato su disco di MinIO: migra tramite l'API S3 su uno storage separato.
 
 ## 🚀 Avvio rapido
 
@@ -68,7 +71,7 @@ versione, policy e utenti, verificata con `nexoctl diff`). **Stai scegliendo uno
 **Docker**
 
 ```bash
-docker run -d --name nexo -p 9000:9000 -p 9001:9001 \
+docker run -d --name nexo -p 127.0.0.1:9000:9000 -p 127.0.0.1:9001:9001 \
   -e NEXO_ROOT_USER=admin \
   -e NEXO_ROOT_PASSWORD=supersegreta \
   -v nexo-data:/data paolor/nexo:latest server /data
@@ -81,8 +84,9 @@ docker run -d --name nexo -p 9000:9000 -p 9001:9001 \
 
 ```bash
 export NEXO_ROOT_USER=admin NEXO_ROOT_PASSWORD=supersegreta
-nexo server ~/nexo-data
-# più dischi: nexo server /mnt/disk{1...4}
+mkdir -p ~/nexo-data
+nexo server --address 127.0.0.1:9000 --console-address 127.0.0.1:9001 ~/nexo-data
+# usa percorsi di storage dedicati per i deployment multi-disco
 ```
 
 </td>
@@ -94,14 +98,19 @@ Apri la console su <http://localhost:9001> (utente `admin`, password `supersegre
 ```bash
 nexoctl alias set local http://localhost:9000 admin supersegreta
 nexoctl mb local/foto
+printf 'Ciao da Nexo!\n' > hello.txt
 nexoctl cp hello.txt local/foto/
 nexoctl share download --expire 2h local/foto/hello.txt     # un link revocabile
 ```
 
-Qualsiasi client S3 funziona con l'endpoint `http://localhost:9000` e le stesse credenziali, per esempio
+I client S3 compatibili possono usare l'endpoint `http://localhost:9000` e le stesse credenziali, per esempio
 `aws --endpoint-url http://localhost:9000 s3 ls`. Le immagini sono su Docker Hub:
 [`paolor/nexo`](https://hub.docker.com/r/paolor/nexo) (server e CLI) e
 [`paolor/nexoctl`](https://hub.docker.com/r/paolor/nexoctl) (solo CLI).
+
+Nella prova locale le porte Docker sono accessibili solo via loopback e le credenziali sono di esempio. Per un deployment reale usa una password robusta e univoca, TLS, backup e la [guida all'installazione](docs/user/installation.it.md).
+
+**Vuoi far crescere Nexo?** Provalo, racconta il tuo caso d'uso o segnala una funzionalità mancante nelle [issue](https://github.com/R3n3r0/Nexo/issues/new/choose), oppure aggiungi una stella al repository per seguirne i progressi. I [contributi](CONTRIBUTING.md) sono benvenuti.
 
 ## 🧩 Funzionalità
 
@@ -137,7 +146,7 @@ condivisione revocabili, TLS con ricarica a caldo, mTLS tra i nodi, KMS integrat
 I video MP4 vanno in streaming HLS impacchettati al volo, con link di streaming revocabili e una pagina player
 pubblica. Il media worker aggiunge rendition, poster e miniature ([video](#-video-integrato)), e ogni immagine
 in AVIF, WebP, JPEG e PNG a ogni larghezza ([immagini](#%EF%B8%8F-immagini-in-ogni-formato)). I contenuti a
-pagamento vanno in streaming cifrati e non si scaricano ([video protetti](#-video-protetti)).
+pagamento vanno in streaming cifrato e possono essere protetti da download non autorizzati ([video protetti](#-video-protetti)).
 
 </td>
 </tr>
@@ -171,7 +180,7 @@ qualità ridotte per le reti lente (da 240p a 2160p, offerte dalla stessa playli
 barra di avanzamento. Il worker è un programma Go separato basato su OpenH264 di Cisco, **niente ffmpeg**, che
 lavora tramite l'API S3 con una policy minima e non perde mai un job.
 
-Video che solo i tuoi utenti possono guardare e nessuno può scaricare: vedi [video protetti](#-video-protetti).
+Per limitare chi può riprodurre i video e accedere ai file originali: vedi [video protetti](#-video-protetti).
 
 <p align="center">
   <img src="docs/images/video-pipeline.svg" alt="La pipeline video: un MP4 caricato su Nexo va subito in streaming HLS; una regola media manda un job a nexo-media-worker, che scrive rendition, poster e miniature poi offerti dalla playlist" width="960">
@@ -223,8 +232,7 @@ proprio core, con lo stesso risultato byte per byte. Dettagli: [streaming video]
 
 ## 🔒 Video protetti
 
-Per piattaforme di corsi, aree riservate e contenuti a pagamento: video che i tuoi utenti possono guardare ma
-**non scaricare**, **senza fornitori di DRM né license server**. Tutto gira dentro Nexo, e si attiva per bucket
+Per piattaforme di corsi, aree riservate e contenuti a pagamento: **limita l'accesso non autorizzato agli originali e ostacola la cattura dello streaming**, **senza fornitori di DRM né license server**. Questi controlli non sono un DRM commerciale e non garantiscono che uno spettatore autorizzato non possa acquisire o registrare la riproduzione. Tutto gira dentro Nexo, e si attiva per bucket
 dalla console (bucket → **Media** → *Protezione video*) o con `nexoctl media protection set`.
 
 | Minaccia | Cosa fa Nexo |
@@ -234,7 +242,7 @@ dalla console (bucket → **Media** → *Protezione video*) o con `nexoctl media
 | Leggere le chiavi nel browser | **Modalità avanzata** (solo player di Nexo): scambio di chiavi ECDH su WebSocket, segmenti cifrati per sessione (AES-GCM), chiavi avvolte e non estraibili in WebCrypto; i player standard e i downloader HLS non ottengono nulla |
 | Condividere il link | Il link contiene un token di riproduzione a breve scadenza che la tua applicazione emette per ogni spettatore; scade, si revoca per sessione o per spettatore, e le chiavi si possono limitare all'origine del tuo sito |
 | Condividere l'account | Al massimo N flussi simultanei per spettatore: un flusso più recente sostituisce il più vecchio, su ogni nodo di un cluster |
-| Registrare lo schermo | Non si può impedire senza un DRM commerciale: il player disegna una **filigrana mobile** con il nome o l'email dello spettatore, così una copia diffusa dice da chi viene |
+| Registrare lo schermo | Non si può impedire in modo affidabile: il player disegna una **filigrana mobile** con il nome o l'email dello spettatore, così una copia diffusa dice da chi viene |
 | Ritagliare la filigrana, ricodificare | **Filigrana forense**: ogni flusso porta nell'immagine un codice invisibile del suo token (varianti A/B per segmento); `nexoctl media trace` lo legge da una copia diffusa e indica lo spettatore |
 
 ```js
@@ -388,7 +396,7 @@ prese da un deployment dimostrativo con `make screenshots`; la console è mostra
 
 ## ⚡ Prestazioni
 
-Misurate su una macchina virtuale Xeon con 4 vCPU, con il metodo e la macchina descritti in
+Misurate su una macchina virtuale Xeon con 4 vCPU, con **tmpfs e rete loopback**: misurano lo stack software, non il throughput dei dischi o della rete in produzione. Metodo e macchina sono descritti in
 [docs/bench](docs/bench/README.md) (`make bench` e `make bench-media` misurano il tuo hardware e salvano la sua
 descrizione con i risultati):
 
