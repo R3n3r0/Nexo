@@ -1,0 +1,98 @@
+{% extends "main.html" %}
+{% block content %}
+{%- set it = config.theme.language == "it" -%}
+{%- set assets = "../images/console/" if it else "images/console/" -%}
+<div class="nexo-landing">
+  <section class="nexo-hero" aria-labelledby="nexo-hero-title">
+    <div class="nexo-hero-copy">
+      <p class="nexo-eyebrow">{% if it %}Object storage S3 open source{% else %}Open-source S3 object storage{% endif %}</p>
+      <h1 id="nexo-hero-title">{% if it %}I tuoi dati.<br><span>I tuoi contenuti.</span>{% else %}Own your storage.<br><span>Serve your media.</span>{% endif %}</h1>
+      <p class="nexo-lead">{% if it %}Object storage compatibile S3, self-hosted e scritto in Go. Una console web, streaming HLS e immagini responsive, da un disco a un cluster.{% else %}Self-hosted S3-compatible object storage in Go. A built-in web console, HLS streaming and responsive images — from one drive to a cluster.{% endif %}</p>
+      <div class="nexo-actions">
+        <a class="nexo-button nexo-primary" href="quickstart/">{% if it %}Prova con Docker{% else %}Try with Docker{% endif %} <span aria-hidden="true">→</span></a>
+        <a class="nexo-button nexo-secondary" href="https://github.com/R3n3r0/Nexo">GitHub <span aria-hidden="true">↗</span></a>
+        <a class="nexo-doc-link" href="#documentation">{% if it %}Documentazione{% else %}Documentation{% endif %}</a>
+      </div>
+      <div class="nexo-meta">
+        <span>AGPL-3.0</span><span>{% if it %}Un solo binario{% else %}Single binary{% endif %}</span><span>{% if it %}Nessun database esterno{% else %}No external database{% endif %}</span>
+      </div>
+    </div>
+    <figure class="nexo-console">
+      <div class="nexo-window-bar"><span></span><span></span><span></span><small>nexo · localhost:9001</small></div>
+      <img src="{{ assets }}overview.png" width="1440" height="900" alt="{% if it %}Console Nexo: salute del cluster, dischi e capacità dei bucket{% else %}Nexo console showing cluster health, drives and bucket capacity{% endif %}" fetchpriority="high">
+      <figcaption>{% if it %}Console reale, deployment dimostrativo.{% else %}Actual console, demo deployment.{% endif %}</figcaption>
+    </figure>
+  </section>
+  <div class="nexo-proof" aria-label="{% if it %}Compatibilità e licenza{% else %}Compatibility and license{% endif %}">
+    <div><strong>451 / 451</strong><span>Ceph s3-tests</span></div>
+    <div><strong>638 / 638</strong><span>MinIO mint SDK tests</span></div>
+    <div><strong>{% if it %}3 modalità{% else %}3 modes{% endif %}</strong><span>{% if it %}Disco, multi-disco, cluster{% else %}Single drive, multi-drive, cluster{% endif %}</span></div>
+    <a href="reference/s3-compatibility/">{% if it %}Risultati dichiarati dal progetto e differenze note{% else %}Project-reported results and known differences{% endif %} <span aria-hidden="true">→</span></a>
+  </div>
+  <section class="nexo-section" aria-labelledby="nexo-features">
+    <h2 id="nexo-features">{% if it %}Uno storage, più possibilità{% else %}One store. More possibilities.{% endif %}</h2>
+    <div class="nexo-feature-grid">
+      <article class="nexo-feature">
+        <img src="{{ assets }}object-browser.png" alt="{% if it %}Browser degli oggetti di Nexo{% else %}Nexo object browser{% endif %}" loading="lazy" decoding="async">
+        <div>
+          <h3>{% if it %}Storage S3 sulla tua infrastruttura{% else %}S3 on your infrastructure{% endif %}</h3>
+          <p>{% if it %}Bucket, versioning, IAM, link revocabili ed erasure coding. Usa i client S3 compatibili che già conosci.{% else %}Buckets, versioning, IAM, revocable links and erasure coding. Use the compatible S3 clients you already know.{% endif %}</p>
+          <a href="deployment-modes/">{% if it %}Modalità di deployment{% else %}Explore deployment modes{% endif %} →</a>
+        </div>
+      </article>
+      <article class="nexo-feature">
+        <img src="{{ assets }}video-player.png" alt="{% if it %}Player video HLS di Nexo{% else %}Nexo HLS video player{% endif %}" loading="lazy" decoding="async">
+        <div>
+          <h3>{% if it %}Dal file allo streaming{% else %}From file to streaming{% endif %}</h3>
+          <p>{% if it %}Riproduci MP4 compatibili come HLS. Il worker opzionale genera qualità video adattive e varianti delle immagini in AVIF e WebP.{% else %}Stream supported MP4 files as HLS. The optional worker creates adaptive video renditions and AVIF and WebP image variants.{% endif %}</p>
+          <a href="video-streaming/">{% if it %}Esplora lo streaming video{% else %}Explore video streaming{% endif %} →</a>
+        </div>
+      </article>
+      <article class="nexo-feature">
+        <img src="{{ assets }}monitoring.png" alt="{% if it %}Grafici di monitoraggio della console Nexo{% else %}Nexo console monitoring charts{% endif %}" loading="lazy" decoding="async">
+        <div>
+          <h3>{% if it %}Pensato per chi lo gestisce{% else %}Built for operators{% endif %}</h3>
+          <p>{% if it %}Console web integrata, metriche Prometheus, domini personalizzati, caching e strumenti operativi per gestire lo storage.{% else %}An embedded console, Prometheus metrics, custom domains, caching and operational tools for managing your storage.{% endif %}</p>
+          <a href="operations/monitoring/">{% if it %}Scopri il monitoraggio{% else %}Explore monitoring{% endif %} →</a>
+        </div>
+      </article>
+    </div>
+  </section>
+  <section class="nexo-start" aria-labelledby="nexo-start-title">
+    <div>
+      <h2 id="nexo-start-title">{% if it %}Provalo in locale.{% else %}Try it locally.{% endif %}</h2>
+      <p>{% if it %}Avvia Nexo con Docker e apri la console su localhost:9001. Parti da dati non critici e verifica backup e ripristino prima della produzione.{% else %}Run Nexo with Docker and open the console on localhost:9001. Start with non-critical data and verify backups and restores before production.{% endif %}</p>
+      <a href="quickstart/">{% if it %}Segui il quickstart completo{% else %}Follow the complete quickstart{% endif %} →</a>
+      <a class="nexo-download" href="https://github.com/R3n3r0/Nexo/releases/latest">{% if it %}Scarica i binari{% else %}Download binaries{% endif %} ↗</a>
+    </div>
+    <div class="nexo-terminal">
+      <div class="nexo-terminal-title"><span>Docker · localhost</span><span>bash</span></div>
+      <pre><code>docker run -d --name nexo \
+  -p 127.0.0.1:9000:9000 \
+  -p 127.0.0.1:9001:9001 \
+  -e NEXO_ROOT_USER=admin \
+  -e NEXO_ROOT_PASSWORD=supersecret \
+  -v nexo-data:/data \
+  paolor/nexo:latest server /data</code></pre>
+      <p>{% if it %}Credenziali di esempio per una prova locale. Non usare in produzione.{% else %}Example credentials for a local trial. Do not use in production.{% endif %}</p>
+    </div>
+  </section>
+  <section class="nexo-migrate" aria-labelledby="nexo-migrate-title">
+    <div>
+      <h2 id="nexo-migrate-title">{% if it %}Stai sostituendo MinIO?{% else %}Moving on from MinIO?{% endif %}</h2>
+      <p>{% if it %}Migra tramite l'API S3 su uno storage separato, mantenendo intatta l'installazione di partenza. Confronta funzionalità, limiti e modalità operative prima di scegliere.{% else %}Migrate through the S3 API to separate storage, leaving your existing installation untouched. Compare features, limitations and deployment modes before choosing.{% endif %}</p>
+    </div>
+    <div class="nexo-actions">
+      <a class="nexo-button nexo-primary" href="migrate-from-minio/">{% if it %}Guida alla migrazione{% else %}Migration guide{% endif %} →</a>
+      <a class="nexo-button nexo-outline" href="comparison/">{% if it %}Confronta le alternative{% else %}Compare alternatives{% endif %}</a>
+    </div>
+  </section>
+  <div class="nexo-community">
+    <div><h2>{% if it %}Costruiamo Nexo insieme.{% else %}Help build Nexo.{% endif %}</h2><p>{% if it %}Provalo, condividi il tuo caso d'uso e contribuisci al progetto open source.{% else %}Try it, share your use case and contribute to the open-source project.{% endif %}</p></div>
+    <a class="nexo-button nexo-outline" href="https://github.com/R3n3r0/Nexo/issues/new/choose">{% if it %}Invia feedback{% else %}Share feedback{% endif %} ↗</a>
+  </div>
+</div>
+<section class="nexo-docs" id="documentation" aria-label="{% if it %}Documentazione{% else %}Documentation{% endif %}">
+  {{ page.content }}
+</section>
+{% endblock %}

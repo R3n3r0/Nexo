@@ -1,14 +1,12 @@
-# Nexo — self-hosted S3 object storage
+---
+title: Nexo — self-hosted S3 object storage
+template: landing.html
+hide:
+  - navigation
+  - toc
+---
 
-**Nexo** is an object store compatible with the **Amazon S3** API: a single binary (`nexo`) contains the
-S3 server, the Admin API and the web console; `nexoctl` is the CLI for data and administration. The same
-binary runs on a single drive, on multiple drives with erasure coding, and as a multi-node cluster.
-
-**Store objects, serve video and optimize images on your own infrastructure.** Nexo is an open-source MinIO alternative under AGPL-3.0 with a built-in web console, HLS streaming and an optional media worker for video renditions and responsive images.
-
-[Try Nexo in Docker](quickstart.md) · [Download the latest release](https://github.com/R3n3r0/Nexo/releases/latest) · [Migrate from MinIO](migrate-from-minio.md) · [Compare alternatives](comparison.md)
-
-Nexo is a young project. Start with a local trial or non-critical data and verify backups, restores and application compatibility before relying on it in production.
+## Documentation
 
 This guide is for those who install, use and operate Nexo. The project documents (architecture, roadmap,
 test plan) are in [`docs/`](https://github.com/R3n3r0/Nexo/tree/main/docs) in the repository.
