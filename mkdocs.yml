@@ -12,9 +12,9 @@
 # English one in the Italian site.
 site_name: Nexo
 site_description: >-
-  Nexo is an open source, S3-compatible object storage server written in Go: one binary
-  for a single drive, erasure-coded drives or a cluster, with a web console, IAM, encryption,
-  custom domains and caching. Documentation, guides and reference.
+  Nexo is an open-source, self-hosted S3-compatible object store and MinIO alternative in Go.
+  Try it with Docker; explore the web console, HLS video, responsive images, custom domains,
+  migration guide and storage operations documentation.
 site_url: https://r3n3r0.github.io/Nexo/
 repo_url: https://github.com/R3n3r0/Nexo
 repo_name: R3n3r0/Nexo
@@ -65,7 +65,7 @@ plugins:
         - locale: it
           name: Italiano
           build: true
-          site_description: Documentazione utente di Nexo, object storage compatibile con S3
+          site_description: Nexo, object storage S3 self-hosted e alternativa open source a MinIO, con console web, streaming HLS e immagini responsive.
           theme:
             palette:
               - media: "(prefers-color-scheme: light)"
